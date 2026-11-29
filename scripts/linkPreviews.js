@@ -33,6 +33,7 @@ export function withPreview(html, path, page) {
     `<title>${TITLE}</title>`,
     `<meta name="description" content="${esc(page.description)}" />`,
     page.private && '<meta name="robots" content="noindex" />',
+    !page.private && `<link rel="canonical" href="${url}" />`,
     '<meta property="og:type" content="website" />',
     '<meta property="og:site_name" content="Renta UG" />',
     '<meta property="og:locale" content="en_GB" />',
@@ -53,6 +54,7 @@ export function withPreview(html, path, page) {
   const clean = html
     .replace(/\s*<title>[\s\S]*?<\/title>/, '')
     .replace(/\s*<meta\s+(?:name="(?:description|robots|twitter:[^"]*)"|property="og:[^"]*")[^>]*>/g, '')
+    .replace(/\s*<link\s+rel="canonical"[^>]*>/g, '')
   return clean.replace('</head>', () => `  ${tags.join('\n    ')}\n  </head>`)
 }
 
@@ -69,6 +71,14 @@ export function linkPreviews() {
       for (const [path, page] of Object.entries(PAGES)) {
         writeFileSync(join(outDir, `${path || 'index'}.html`), withPreview(html, path, page))
       }
+      writeFileSync(join(outDir, 'sitemap.xml'), sitemap())
     },
   }
+}
+
+// The public pages for Google Search Console (private one-time links are left out and marked noindex)
+export function sitemap() {
+  const urls = Object.entries(PAGES).filter(([, p]) => !p.private)
+    .map(([path]) => `  <url><loc>${SITE_URL}/${path}</loc><priority>${path ? '0.6' : '1.0'}</priority></url>`)
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`
 }
