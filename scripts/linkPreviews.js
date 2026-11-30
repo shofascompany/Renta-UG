@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SITE_URL = 'https://rentaug.netlify.app'
+export const SITE_URL = 'https://rentaug.store'
 export const TITLE = 'Renta UG'
 const RENTA = { image: 'share-renta.jpg', alt: 'Renta UG: pay and manage rent with ease' }
 const INVITE = { image: 'share-invite-2.jpg', alt: 'Renta UG: your rent account is ready' }

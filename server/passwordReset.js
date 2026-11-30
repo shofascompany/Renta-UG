@@ -11,7 +11,7 @@ const normalEmail = (v) => String(v ?? '').trim().toLowerCase()
 
 // Where the link points. Never taken from the request, so a stranger can't make a link to another site.
 const siteUrl = () =>
-  String(process.env.SITE_URL || process.env.URL || process.env.CLIENT_URL || 'https://rentaug.netlify.app').replace(/\/+$/, '')
+  String(process.env.SITE_URL || process.env.URL || process.env.CLIENT_URL || 'https://rentaug.store').replace(/\/+$/, '')
 
 export async function forgot(db, body) {
   const email = normalEmail(body?.email)

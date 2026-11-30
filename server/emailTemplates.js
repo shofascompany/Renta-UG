@@ -2,7 +2,7 @@
 // a fluid 100% width that stops at 480px, and a few media queries that tighten spacing on small phones.
 // Gradients have a solid colour behind them for the email apps that can't show gradients (Outlook).
 
-const SITE = 'https://rentaug.netlify.app'
+const SITE = 'https://rentaug.store'
 // Who sent this: a real contact in every email helps spam filters (and people) trust it
 export const CONTACT = { phone: '0726 128782', phoneIntl: '+256726128782', email: 'rentaugcompany@gmail.com' }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -143,7 +143,7 @@ export function verificationEmail({ name, code, minutes }) {
     <!-- Footer -->
     <tr><td align="center" style="padding:22px 16px 6px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8">
       Renta UG &middot; Rent made simple in Uganda<br>
-      <a href="${SITE}" style="color:#0f766e;text-decoration:none;font-weight:600">rentaug.netlify.app</a>
+      <a href="${SITE}" style="color:#0f766e;text-decoration:none;font-weight:600">rentaug.store</a>
       &nbsp;&middot;&nbsp; <a href="${SITE}/privacy" style="color:#94a3b8;text-decoration:underline">Privacy</a><br>
       Questions? Call or WhatsApp <a href="tel:${CONTACT.phoneIntl}" style="color:#64748b;text-decoration:none">${CONTACT.phone}</a>
       &middot; <a href="mailto:${CONTACT.email}" style="color:#64748b;text-decoration:none">${CONTACT.email}</a>
