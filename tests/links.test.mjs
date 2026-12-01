@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { PAGES, withPreview } from '../scripts/linkPreviews.js'
+import { PAGES, TITLE, withPreview } from '../scripts/linkPreviews.js'
 import { millionsUGX } from '../src/utils/format.js'
 import { COUNTRIES } from '../src/lib/phone.js'
 
@@ -37,8 +37,9 @@ test('every shared link has its own title and picture, exactly once', () => {
   for (const [path, page] of Object.entries(PAGES)) {
     const out = withPreview(html, path, page)
     for (const re of [/<title>/g, /og:title"/g, /og:image"/g, /name="description"/g, /twitter:card/g]) assert.equal(out.match(re).length, 1, `${path} ${re}`)
-    // The title is the app's name and nothing else
-    assert.ok(out.includes('<title>Renta UG</title>') && out.includes('og:title" content="Renta UG"') && out.includes('twitter:title" content="Renta UG"'), path)
+    // The title is the app's name plus what it does
+    assert.ok(TITLE.startsWith('Renta UG'), TITLE)
+    assert.ok(out.includes(`<title>${TITLE}</title>`) && out.includes(`og:title" content="${TITLE}"`) && out.includes(`twitter:title" content="${TITLE}"`), path)
     assert.ok(out.includes(page.image))
     assert.ok(existsSync(at(`public/${page.image}`)), page.image)
     assert.ok(out.includes('<div id="app">'))

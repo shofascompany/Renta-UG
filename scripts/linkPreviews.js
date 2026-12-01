@@ -1,12 +1,12 @@
 // What WhatsApp, Facebook, X and others show when a Renta link is shared. They don't run the app's code, they only
 // read the page's <head>, so after each build every public page gets its own copy of index.html with its own words
 // and picture (dist/join.html, dist/login.html…). The app inside is the same.
-// The title is the app's name and nothing else, on every page and in every preview: "Renta UG".
+// The title is the app's name plus what it does (shown in Google and in shared links), the same on every page.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const SITE_URL = 'https://rentaug.store'
-export const TITLE = 'Renta UG'
+export const TITLE = 'Renta UG – Pay and Manage Rent in Uganda'
 const RENTA = { image: 'share-renta.jpg', alt: 'Renta UG: pay and manage rent with ease' }
 const INVITE = { image: 'share-invite-2.jpg', alt: 'Renta UG: your rent account is ready' }
 
