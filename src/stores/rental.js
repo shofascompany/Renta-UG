@@ -24,6 +24,17 @@ export const titleCase = (s) => (s ?? '').trim().replace(/(^|[\s\-'(])([a-zà-ÿ
 const today = () => new Date().toLocaleDateString('en-CA') // YYYY-MM-DD, local time
 const NEEDS_DB_UPDATE = 'This needs a database update: run database/update_existing.sql in Supabase.'
 
+// Files people upload (database/65): what is allowed, checked here and again by the storage bucket itself
+const AGREEMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+function checkFile(file, types, maxMb, what) {
+  if (!file) throw new Error('Choose a file first.')
+  if (!types.includes(file.type)) throw new Error(`Choose ${what}.`)
+  if (file.size > maxMb * 1024 * 1024) throw new Error(`That file is too big. The most is ${maxMb} MB.`)
+}
+// A file name safe for storage paths: letters, digits, dot, dash
+const safeName = (name) => String(name).toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/-+/g, '-').slice(-60) || 'file'
+
 const map = {
   properties: (r) => ({
     id: r.id,
@@ -35,6 +46,10 @@ const map = {
     bathrooms: r.bathrooms,
     rent: Number(r.rent),
     rentalId: r.rental_id ?? null, // room in a rental business (null = a standalone house)
+    photoPath: r.photo_path ?? null, // in the private "property-photos" bucket (database/65)
+    // 8 digits on its QR code: someone moving in scans it to sign up. Made and shown by the main admin only (database/70)
+    roomCode: r.room_code ?? null,
+    roomCodeAt: r.room_code_at ?? null,
     createdAt: r.created_at,
   }),
   // A rental business with several rooms (each room is a property)
@@ -67,13 +82,14 @@ const map = {
     usesApp: Boolean(r.user_id) && r.managed_by_landlord !== true,
     createdAt: r.created_at,
   }),
-  // Numbers a landlord receives mobile money on (one per network)
+  // Numbers a landlord receives mobile money on (one per network), and up to two bank accounts
   landlord_pay_accounts: (r) => ({
     id: r.id,
     landlordId: r.landlord_id,
-    network: r.network, // mtn | airtel
+    network: r.network, // mtn | airtel | bank | bank2 (database/68, 69: for a bank, phone = the account number)
     phone: r.phone,
     accountName: r.account_name,
+    bankName: r.bank_name ?? null,
     dialCode: r.dial_code,
     createdAt: r.created_at,
   }),
@@ -99,6 +115,37 @@ const map = {
     // Mobile money sent by a tenant: the number and the name registered to it, as TYPED BY THE TENANT (not checked)
     payerPhone: r.payer_phone ?? null,
     payerName: r.payer_name ?? null,
+    // Bank payment sent by a tenant: the bank and the transaction reference, as typed by the tenant (database/68)
+    payerBank: r.payer_bank ?? null,
+    txnRef: r.txn_ref ?? null,
+    // Saved when it is confirmed: debt days it paid first, and days it added to the rental time (database/68)
+    debtDays: r.debt_days == null ? null : Number(r.debt_days),
+    daysAdded: r.days_added == null ? null : Number(r.days_added),
+    createdAt: r.created_at,
+  }),
+  // A tenant reports a payment record is wrong; the landlord answers (database/65)
+  payment_issues: (r) => ({
+    id: r.id,
+    tenantId: r.tenant_id,
+    landlordId: r.landlord_id,
+    receiptId: r.receipt_id ?? null,
+    cashPaymentId: r.cash_payment_id ?? null,
+    about: r.about,
+    message: r.message,
+    status: r.status, // open | resolved
+    reply: r.reply ?? null,
+    resolvedAt: r.resolved_at ?? null,
+    createdAt: r.created_at,
+  }),
+  // Signed tenancy agreements (file in the private "agreements" bucket)
+  tenant_agreements: (r) => ({
+    id: r.id,
+    landlordId: r.landlord_id,
+    tenantId: r.tenant_id,
+    filePath: r.file_path,
+    fileName: r.file_name,
+    startsOn: r.starts_on ?? null,
+    endsOn: r.ends_on ?? null,
     createdAt: r.created_at,
   }),
   payments: (r) => ({
@@ -175,10 +222,45 @@ const map = {
 }
 
 const TABLES = Object.keys(map)
+const BANK_SLOTS = ['bank', 'bank2'] // a landlord's first and second bank account (database/69)
 const NEWEST = { notifications: 5000, staff_notifications: 2000 } // messages: the newest are enough. Everything else: every row
-const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers' }
+const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers', payment_issues: 'payment problems', tenant_agreements: 'tenancy agreements' }
 const byNewest = (field) => (a, b) => new Date(b[field]) - new Date(a[field])
+// created_at of the newest row, exactly as the database wrote it (it keeps microseconds; a Date would drop them)
+const newestAt = (rows) => rows.reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '')
+const hideError = (e) =>
+  /tenant_hidden/.test(e.message) ? 'Deleting needs a database update: run database/update_existing.sql in Supabase.' : e.message
 let channel = null
+
+// ── Speed: indexes ──
+// Pages look rows up for every line they show, and again whenever the clock ticks (lib/now.js). Searching a
+// whole list for each lookup made pages slow as accounts grew (every tenant × every payment). So each list is
+// indexed once when it changes (the getters below are cached), and a lookup is then instant.
+// indexBy: the FIRST row for each key, like list.find(). groupBy: every row for each key, in list order.
+const indexBy = (rows, key) => {
+  const m = new Map()
+  for (const r of rows) if (!m.has(r[key])) m.set(r[key], r)
+  return m
+}
+const groupBy = (rows, key) => {
+  const m = new Map()
+  for (const r of rows) {
+    const k = r[key]
+    const list = m.get(k)
+    if (list) list.push(r)
+    else m.set(k, [r])
+  }
+  return m
+}
+// Newest first, reading each date once (not twice per comparison)
+const newestFirst = (rows, field) =>
+  rows
+    .map((r) => [new Date(r[field]).getTime(), r])
+    .sort((a, b) => b[0] - a[0] || 0)
+    .map((p) => p[1])
+// "Room 2" before "Room 10". One shared collator: localeCompare with options builds a new one on every call.
+export const naturalCompare = new Intl.Collator(undefined, { numeric: true }).compare
+const NONE = Object.freeze([])
 
 // ── Speed ──
 // 1. Copy of the last loaded data on this device, per account: the app opens instantly with it and
@@ -205,6 +287,8 @@ export const useRentalStore = defineStore('rental', {
     cash_payments: [],
     landlord_pay_accounts: [],
     move_out_requests: [],
+    payment_issues: [],
+    tenant_agreements: [],
     landlords: [], // main admin only
     audit: [], // main admin only: activity log
     owner: null, // tenant: their landlord's contact details
@@ -217,23 +301,85 @@ export const useRentalStore = defineStore('rental', {
   }),
 
   getters: {
-    propertyById: (s) => (id) => s.properties.find((p) => p.id === id),
-    rentalById: (s) => (id) => s.rentals.find((r) => r.id === id),
-    // Rooms of a rental, in natural order (Room 2 before Room 10)
-    roomsOf: (s) => (rentalId) =>
-      s.properties
-        .filter((p) => p.rentalId === rentalId)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
-    // "Room 3 · Kira Rentals" for rooms, the plain name for houses
-    placeName: (s) => (id) => {
-      const p = s.properties.find((x) => x.id === id)
-      if (!p) return '—'
-      const r = p.rentalId && s.rentals.find((x) => x.id === p.rentalId)
-      return r ? `${p.name} · ${r.name}` : p.name
+    // ── Indexes (see "Speed: indexes" above). Rebuilt only when their list changes. ──
+    propertyIndex: (s) => indexBy(s.properties, 'id'),
+    rentalIndex: (s) => indexBy(s.rentals, 'id'),
+    tenantIndex: (s) => indexBy(s.tenants, 'id'),
+    tenantByUser: (s) => indexBy(s.tenants, 'userId'),
+    tenantByProperty: (s) => indexBy(s.tenants, 'propertyId'),
+    tenantsByLandlord: (s) => groupBy(s.tenants, 'landlordId'),
+    propertiesByLandlord: (s) => groupBy(s.properties, 'landlordId'),
+    paymentIndex: (s) => indexBy(s.payments, 'id'),
+    paymentsByTenant: (s) => groupBy(s.payments, 'tenantId'),
+    paymentsByProperty: (s) => groupBy(s.payments, 'propertyId'),
+    paymentsByLandlord: (s) => groupBy(s.payments, 'landlordId'),
+    receiptsByTenant: (s) => groupBy(s.payment_receipts, 'tenantId'),
+    receiptsByPayment: (s) => groupBy(s.payment_receipts, 'paymentId'),
+    receiptIndex: (s) => indexBy(s.payment_receipts, 'id'),
+    cashByTenant: (s) => groupBy(s.cash_payments, 'tenantId'),
+    // A tenant's latest receipt time
+    lastReceiptAt: (s) => {
+      const m = new Map()
+      for (const r of s.payment_receipts) {
+        if (!r.receivedAt) continue
+        const prev = m.get(r.tenantId)
+        if (prev === undefined || r.receivedAt > prev) m.set(r.tenantId, r.receivedAt)
+      }
+      return m
     },
-    tenantById: (s) => (id) => s.tenants.find((t) => t.id === id),
-    tenantForUser: (s) => (userId) => s.tenants.find((t) => t.userId === userId),
-    tenantForProperty: (s) => (propertyId) => s.tenants.find((t) => t.propertyId === propertyId),
+    // A tenant's notifications, newest first
+    notificationsIndex: (s) => {
+      const m = groupBy(s.notifications, 'tenantId')
+      for (const [k, list] of m) m.set(k, newestFirst(list, 'createdAt'))
+      return m
+    },
+    // Rooms of each rental, in natural order (Room 2 before Room 10)
+    roomsIndex: (s) => {
+      const m = groupBy(s.properties, 'rentalId')
+      for (const list of m.values()) list.sort((a, b) => naturalCompare(a.name, b.name))
+      return m
+    },
+
+    propertyById() {
+      const m = this.propertyIndex
+      return (id) => m.get(id)
+    },
+    rentalById() {
+      const m = this.rentalIndex
+      return (id) => m.get(id)
+    },
+    paymentById() {
+      const m = this.paymentIndex
+      return (id) => m.get(id)
+    },
+    // Rooms of a rental, in natural order (Room 2 before Room 10)
+    roomsOf() {
+      const m = this.roomsIndex
+      return (rentalId) => (m.get(rentalId) ?? NONE).slice()
+    },
+    // "Room 3 · Kira Rentals" for rooms, the plain name for houses
+    placeName() {
+      const props = this.propertyIndex
+      const rentals = this.rentalIndex
+      return (id) => {
+        const p = props.get(id)
+        if (!p) return '—'
+        const r = p.rentalId && rentals.get(p.rentalId)
+        return r ? `${p.name} · ${r.name}` : p.name
+      }
+    },
+    tenantById() {
+      const m = this.tenantIndex
+      return (id) => m.get(id)
+    },
+    tenantForUser() {
+      const m = this.tenantByUser
+      return (userId) => m.get(userId)
+    },
+    tenantForProperty() {
+      const m = this.tenantByProperty
+      return (propertyId) => m.get(propertyId)
+    },
     currentTenants: (s) => s.tenants.filter((t) => t.propertyId),
     formerTenants: (s) =>
       s.tenants.filter((t) => !t.propertyId).sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '')),
@@ -268,36 +414,53 @@ export const useRentalStore = defineStore('rental', {
         .sort((a, b) => stayDate(b.latestEnded).localeCompare(stayDate(a.latestEnded)))
     },
 
-    paymentsForTenant: (s) => (tenantId) =>
-      s.payments.filter((p) => p.tenantId === tenantId).sort((a, b) => b.period.localeCompare(a.period)),
-    duesForTenant: (s) => (tenantId) =>
-      s.payments.filter((p) => p.tenantId === tenantId && p.status !== 'paid').sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    paymentsForTenant() {
+      const m = this.paymentsByTenant
+      return (tenantId) => (m.get(tenantId) ?? NONE).slice().sort((a, b) => b.period.localeCompare(a.period))
+    },
+    duesForTenant() {
+      const m = this.paymentsByTenant
+      return (tenantId) => (m.get(tenantId) ?? NONE).filter((p) => p.status !== 'paid').sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    },
     // Paid / Part paid / Not paid: the same answer on every page (utils/payState.js)
-    payStateFor: (s) => (tenantId) => {
-      const t = s.tenants.find((x) => x.id === tenantId)
-      if (!t) return null
-      const rent = Number(s.properties.find((p) => p.id === t.propertyId)?.rent ?? 0)
-      return payState(t, s.payments.filter((p) => p.tenantId === tenantId), rent, timeNow())
+    payStateFor() {
+      const tenants = this.tenantIndex
+      const props = this.propertyIndex
+      const pays = this.paymentsByTenant
+      return (tenantId) => {
+        const t = tenants.get(tenantId)
+        if (!t) return null
+        const rent = Number(props.get(t.propertyId)?.rent ?? 0)
+        return payState(t, pays.get(tenantId) ?? NONE, rent, timeNow())
+      }
     },
     // Every unpaid month of every tenant: { tenantId, landlordId, propertyId, amount, from }. Adding the amounts up
     // gives the unpaid rent shown everywhere. Someone who moved out: the months charged to them and never paid.
     unpaidMonths(s) {
+      const stateOf = this.payStateFor
+      const pays = this.paymentsByTenant
       return s.tenants.flatMap((t) => {
         const months = t.propertyId
-          ? this.payStateFor(t.id).months
-          : s.payments.filter((p) => p.tenantId === t.id && p.status !== 'paid' && p.balance > 0).map((p) => ({ amount: p.balance, from: p.dueDate, propertyId: p.propertyId }))
+          ? stateOf(t.id).months
+          : (pays.get(t.id) ?? NONE).filter((p) => p.status !== 'paid' && p.balance > 0).map((p) => ({ amount: p.balance, from: p.dueDate, propertyId: p.propertyId }))
         return months.map((m) => ({ tenantId: t.id, landlordId: t.landlordId, propertyId: m.propertyId ?? t.propertyId, amount: m.amount, from: m.from }))
       })
     },
-    cashForTenant: (s) => (tenantId) => s.cash_payments.filter((c) => c.tenantId === tenantId).sort(byNewest('createdAt')),
+    cashForTenant() {
+      const m = this.cashByTenant
+      return (tenantId) => (m.get(tenantId) ?? NONE).slice().sort(byNewest('createdAt'))
+    },
     pendingMoveOuts: (s) => s.move_out_requests.filter((r) => r.status === 'pending').sort(byNewest('createdAt')),
     // Tenant: their latest request to leave
     myMoveOut: (s) => (userId) => s.move_out_requests.filter((r) => r.userId === userId).sort(byNewest('createdAt'))[0] ?? null,
     pendingCash: (s) => s.cash_payments.filter((c) => c.status === 'pending').sort(byNewest('createdAt')),
     // Day of a tenant's latest payment received ('YYYY-MM-DD')
-    lastPaidOn: (s) => (tenantId) => {
-      const last = s.payment_receipts.filter((r) => r.tenantId === tenantId).map((r) => r.receivedAt).sort().at(-1)
-      return last ? isoDay(last) : null
+    lastPaidOn() {
+      const m = this.lastReceiptAt
+      return (tenantId) => {
+        const last = m.get(tenantId)
+        return last ? isoDay(last) : null
+      }
     },
     // Their current rent month: end, days left, debt days, days paid for (see utils/rentCycle.js)
     cycleFor() {
@@ -306,10 +469,21 @@ export const useRentalStore = defineStore('rental', {
     // Mobile money numbers of a landlord (tenant: their landlord's), MTN first, then Airtel
     payAccountsOf: (s) => (landlordId) =>
       s.landlord_pay_accounts
-        .filter((a) => !landlordId || a.landlordId === landlordId)
+        .filter((a) => !BANK_SLOTS.includes(a.network) && (!landlordId || a.landlordId === landlordId))
         .sort((a, b) => ['mtn', 'airtel'].indexOf(a.network) - ['mtn', 'airtel'].indexOf(b.network)),
-    notificationsForTenant: (s) => (tenantId) =>
-      s.notifications.filter((n) => n.tenantId === tenantId).sort(byNewest('createdAt')),
+    // A landlord's bank accounts (tenant: their landlord's): none, one or two, the first first (database/69)
+    bankAccountsOf: (s) => (landlordId) =>
+      s.landlord_pay_accounts
+        .filter((a) => BANK_SLOTS.includes(a.network) && (!landlordId || a.landlordId === landlordId))
+        .sort((a, b) => BANK_SLOTS.indexOf(a.network) - BANK_SLOTS.indexOf(b.network)),
+    // A landlord's first bank account, or null
+    bankAccountOf() {
+      return (landlordId) => this.bankAccountsOf(landlordId)[0] ?? null
+    },
+    notificationsForTenant() {
+      const m = this.notificationsIndex
+      return (tenantId) => (m.get(tenantId) ?? NONE).slice()
+    },
 
     stats(s) {
       const occupied = new Set(s.tenants.map((t) => t.propertyId).filter(Boolean))
@@ -344,7 +518,7 @@ export const useRentalStore = defineStore('rental', {
       if (!this.loaded && !auth.isSuperadmin && this.hydrate(auth.user?.id)) this.loaded = true
       try {
         // Newer, optional tables (receipts, inbox) must never stop the app from loading
-        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts'])
+        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements'])
         const missing = []
         const loadTable = (t) =>
           OPTIONAL.has(t)
@@ -571,7 +745,7 @@ export const useRentalStore = defineStore('rental', {
     subscribe() {
       if (channel) return
       channel = supabase.channel('renta-live')
-      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts']) {
+      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => {
           this.queueReload(table)
           if (table === 'payments') this.queueReload('payment_receipts') // receipts change with payments
@@ -622,16 +796,33 @@ export const useRentalStore = defineStore('rental', {
     },
 
     // Tenant deletes a notification: hidden for them only.
-    async hideNotification(id) {
-      const { error } = await supabase.from('notifications').update({ tenant_hidden: true, read: true }).eq('id', id)
-      if (error) {
-        throw new Error(
-          /tenant_hidden/.test(error.message)
-            ? 'Deleting needs a database update: run database/update_existing.sql in Supabase.'
-            : error.message,
-        )
+    hideNotification(id) {
+      return this.hideNotifications([id])
+    },
+    // Several at once (chosen by press and hold), 100 per request; each part leaves the screen once saved
+    async hideNotifications(ids) {
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = ids.slice(i, i + 100)
+        const { error } = await supabase.from('notifications').update({ tenant_hidden: true, read: true }).in('id', part)
+        if (error) throw new Error(hideError(error))
+        const gone = new Set(part)
+        this.notifications = this.notifications.filter((x) => !gone.has(x.id))
       }
-      this.notifications = this.notifications.filter((x) => x.id !== id)
+      this.saveCache()
+    },
+    // Every notification of this stay, up to the newest one on screen (one that arrives meanwhile is kept)
+    async hideAllNotifications(tenantId) {
+      const before = newestAt(this.notifications.filter((n) => n.tenantId === tenantId && !n.tenantHidden))
+      if (!before) return
+      const { error } = await supabase
+        .from('notifications')
+        .update({ tenant_hidden: true, read: true })
+        .eq('tenant_id', tenantId)
+        .eq('tenant_hidden', false)
+        .lte('created_at', before)
+      if (error) throw new Error(hideError(error))
+      this.notifications = this.notifications.filter((n) => !(n.tenantId === tenantId && n.createdAt <= before))
+      this.saveCache()
     },
 
     async markAllRead(tenantId) {
@@ -781,6 +972,60 @@ export const useRentalStore = defineStore('rental', {
       must(await supabase.rpc('redeem_connect_code', { p_code: code })) // the database also sends a welcome
       await this.load()
       await this.checkRentStatus()
+    },
+
+    // Tenant: move into the room whose QR code / 8-digit code this is. Answers { status } (see claimProblem in
+    // lib/roomCode.js); 'ok' → their home is loaded. The database sends the welcome and tells the landlord.
+    async claimRoom(code) {
+      const { data, error } = await supabase.rpc('claim_room', { p_code: String(code) })
+      if (error) throw new Error(/claim_room|schema cache|function/i.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      if (data?.status === 'ok') {
+        await this.load()
+        await this.checkRentStatus()
+      }
+      return data ?? { status: 'error' }
+    },
+
+    // ── Main admin: QR stickers (database/71) ──
+    // Every batch and sticker: { batches: [{ id, size, createdAt, used }], stickers: Map(code → { batch, seq, propertyId, … }) }
+    async loadStickers() {
+      const [batches, stickers] = await Promise.all([
+        fetchAll(() => supabase.from('room_sticker_batches').select('id, size, created_at').order('id')),
+        fetchAll(() => supabase.from('room_stickers').select('id:code, batch_id, seq, property_id, assigned_at, retired_at').order('code')),
+      ]).catch((e) => {
+        throw new Error(/room_sticker|schema cache|does not exist/i.test(e.message) ? NEEDS_DB_UPDATE : e.message)
+      })
+      const used = new Map()
+      for (const s of stickers) if (s.property_id || s.retired_at) used.set(s.batch_id, (used.get(s.batch_id) ?? 0) + 1)
+      return {
+        batches: batches.map((b) => ({ id: b.id, size: b.size, createdAt: b.created_at, used: used.get(b.id) ?? 0 })).reverse(),
+        stickers: new Map(stickers.map((s) => [s.id, { code: s.id, batch: s.batch_id, seq: s.seq, propertyId: s.property_id, assignedAt: s.assigned_at, retiredAt: s.retired_at }])),
+      }
+    },
+    // One sticker by its code (scanned), or null when the code isn't a sticker
+    async stickerByCode(code) {
+      const { data, error } = await supabase.from('room_stickers').select('code, batch_id, seq, property_id, assigned_at, retired_at').eq('code', code).maybeSingle()
+      if (error) throw new Error(/room_sticker|schema cache|does not exist/i.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      return data && { code: data.code, batch: data.batch_id, seq: data.seq, propertyId: data.property_id, assignedAt: data.assigned_at, retiredAt: data.retired_at }
+    },
+    async batchCodes(batchId) {
+      const rows = await fetchAll(() => supabase.from('room_stickers').select('id:code, seq').eq('batch_id', batchId).order('seq'))
+      return rows.map((r) => r.id)
+    },
+    // Give a blank sticker its room. After this the sticker is locked to that room.
+    async setSticker(code, propertyId) {
+      const { data, error } = await supabase.rpc('admin_set_sticker', { p_code: code, p_property_id: propertyId })
+      if (error) throw new Error(/admin_set_sticker|schema cache|function/i.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      this.setRoomCode(propertyId, data.roomCode, data.roomCodeAt)
+      return data
+    },
+    async refreshRoomCodes() {
+      const rows = await fetchAll(() => supabase.from('properties').select('id, room_code, room_code_at').order('id'))
+      for (const r of rows) this.setRoomCode(r.id, r.room_code, r.room_code_at)
+    },
+    setRoomCode(propertyId, code, at) {
+      const p = this.propertyIndex.get(propertyId)
+      if (p) Object.assign(p, { roomCode: code ?? null, roomCodeAt: at ?? null })
     },
 
     // Moves the tenant to Records: frees the house, remembers it, keeps all their history.
@@ -978,6 +1223,97 @@ export const useRentalStore = defineStore('rental', {
       await Promise.all(['cash_payments', 'notifications'].map((t) => this.reload(t).catch(() => {})))
       return data
     },
+
+    // Tenant: a bank payment, with what the landlord needs to check it (database/68). Waits for the landlord.
+    async submitBankPayment({ amount, paidOn, payerBank, payerName, reference }) {
+      const { data, error } = await supabase.rpc('submit_bank_payment', {
+        p_amount: Math.round(Number(amount)),
+        p_paid_on: paidOn || null,
+        p_payer_bank: payerBank,
+        p_payer_name: payerName,
+        p_reference: reference,
+      })
+      if (error) throw new Error(/submit_bank_payment|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      await Promise.all(['cash_payments', 'notifications'].map((t) => this.reload(t).catch(() => {})))
+      return data
+    },
+
+    // Tenant withdraws a payment request the landlord has not checked yet (database/66)
+    async cancelPaymentRequest(id) {
+      const { error } = await supabase.rpc('cancel_payment_request', { p_id: id })
+      if (error) throw new Error(/cancel_payment_request|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      await Promise.all(['cash_payments', 'notifications'].map((t) => this.reload(t).catch(() => {})))
+    },
+
+    // ── Payment problems (database/65) ──
+    async reportPaymentIssue({ receiptId = null, cashPaymentId = null, message }) {
+      const { error } = await supabase.rpc('report_payment_issue', { p_receipt_id: receiptId, p_cash_payment_id: cashPaymentId, p_message: message })
+      if (error) throw new Error(/report_payment_issue|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      await this.reload('payment_issues').catch(() => {})
+    },
+    async resolvePaymentIssue(id, reply) {
+      const { error } = await supabase.rpc('resolve_payment_issue', { p_id: id, p_reply: reply })
+      if (error) throw new Error(/resolve_payment_issue|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      await Promise.all(['payment_issues', 'notifications'].map((t) => this.reload(t).catch(() => {})))
+    },
+
+    // ── Files: tenancy agreements and house photos (private buckets, database/65) ──
+    // Opens a private file for a short while (1 hour)
+    async fileUrl(bucket, path) {
+      if (!path) return null
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600)
+      return error ? null : data.signedUrl
+    },
+    async uploadAgreement({ tenantId, file, startsOn, endsOn }) {
+      checkFile(file, AGREEMENT_TYPES, 10, 'a PDF or a photo (JPG, PNG)')
+      const auth = useAuthStore()
+      const path = `${auth.user.id}/${tenantId}/${Date.now()}-${safeName(file.name)}`
+      const up = await supabase.storage.from('agreements').upload(path, file, { contentType: file.type, upsert: false })
+      if (up.error) throw new Error(/bucket not found/i.test(up.error.message) ? NEEDS_DB_UPDATE : up.error.message)
+      const { error } = await supabase.from('tenant_agreements').insert({
+        tenant_id: tenantId,
+        file_path: path,
+        file_name: file.name.slice(0, 120),
+        starts_on: startsOn || null,
+        ends_on: endsOn || null,
+      })
+      if (error) {
+        await supabase.storage.from('agreements').remove([path]).catch(() => {})
+        throw new Error(/tenant_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      }
+      await this.reload('tenant_agreements')
+    },
+    async updateAgreementDates(id, { startsOn, endsOn }) {
+      // New dates: the expiry reminders start again for the new end date
+      must(await supabase.from('tenant_agreements').update({ starts_on: startsOn || null, ends_on: endsOn || null, reminders_sent: [] }).eq('id', id))
+      await this.reload('tenant_agreements')
+    },
+    async deleteAgreement(a) {
+      must(await supabase.from('tenant_agreements').delete().eq('id', a.id))
+      await supabase.storage.from('agreements').remove([a.filePath]).catch(() => {})
+      await this.reload('tenant_agreements')
+    },
+    async uploadPropertyPhoto(propertyId, file) {
+      checkFile(file, PHOTO_TYPES, 5, 'a photo (JPG, PNG or WebP)')
+      const auth = useAuthStore()
+      const old = this.propertyById(propertyId)?.photoPath
+      const path = `${auth.user.id}/${propertyId}/${Date.now()}-${safeName(file.name)}`
+      const up = await supabase.storage.from('property-photos').upload(path, file, { contentType: file.type, upsert: false })
+      if (up.error) throw new Error(/bucket not found/i.test(up.error.message) ? NEEDS_DB_UPDATE : up.error.message)
+      const { error } = await supabase.from('properties').update({ photo_path: path }).eq('id', propertyId)
+      if (error) {
+        await supabase.storage.from('property-photos').remove([path]).catch(() => {})
+        throw new Error(/photo_path|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      }
+      if (old) await supabase.storage.from('property-photos').remove([old]).catch(() => {})
+      await this.reload('properties')
+    },
+    async removePropertyPhoto(propertyId) {
+      const old = this.propertyById(propertyId)?.photoPath
+      must(await supabase.from('properties').update({ photo_path: null }).eq('id', propertyId))
+      if (old) await supabase.storage.from('property-photos').remove([old]).catch(() => {})
+      await this.reload('properties')
+    },
     submitCash(args) {
       return this.submitPayment({ ...args, method: 'cash' })
     },
@@ -989,13 +1325,15 @@ export const useRentalStore = defineStore('rental', {
     },
 
     // ── Landlord: numbers they receive mobile money on ──
-    async savePayAccount({ network, phone, accountName, dialCode }) {
+    async savePayAccount({ network, phone, accountName, dialCode, bankName }) {
+      const isBank = BANK_SLOTS.includes(network)
       const row = {
         landlord_id: useAuthStore().user?.id,
         network,
         phone: phone.trim(),
-        account_name: titleCase(accountName),
-        dial_code: dialCode?.trim() || null,
+        account_name: isBank ? accountName.trim().replace(/\s+/g, ' ').toUpperCase() : titleCase(accountName),
+        dial_code: isBank ? null : dialCode?.trim() || null,
+        ...(isBank ? { bank_name: bankName?.trim().replace(/\s+/g, ' ') || null } : {}),
         updated_at: new Date().toISOString(),
       }
       const { error } = await supabase.from('landlord_pay_accounts').upsert(row, { onConflict: 'landlord_id,network' })
@@ -1003,8 +1341,15 @@ export const useRentalStore = defineStore('rental', {
       await this.reload('landlord_pay_accounts')
     },
     async deletePayAccount(id) {
+      const gone = this.landlord_pay_accounts.find((a) => a.id === id)
       must(await supabase.from('landlord_pay_accounts').delete().eq('id', id))
       this.landlord_pay_accounts = this.landlord_pay_accounts.filter((a) => a.id !== id)
+      // The first bank account removed: the second takes its place, so tenants can still pay by bank
+      const second = gone?.network === 'bank' && this.landlord_pay_accounts.find((a) => a.network === 'bank2' && a.landlordId === gone.landlordId)
+      if (second) {
+        must(await supabase.from('landlord_pay_accounts').update({ network: 'bank', updated_at: new Date().toISOString() }).eq('id', second.id))
+        await this.reload('landlord_pay_accounts')
+      }
     },
 
     async rejectCash(id, reason) {
@@ -1045,6 +1390,24 @@ export const useRentalStore = defineStore('rental', {
       this.staff_notifications = this.staff_notifications.filter((x) => x.id !== id)
       this.saveCache()
     },
+    // Several (chosen by press and hold), 100 per request; each part leaves the screen once deleted
+    async deleteStaffMany(ids) {
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = ids.slice(i, i + 100)
+        await api('/api/inbox/delete', { ids: part })
+        const gone = new Set(part)
+        this.staff_notifications = this.staff_notifications.filter((x) => !gone.has(x.id))
+      }
+      this.saveCache()
+    },
+    // Empty the inbox: every message up to the newest one on screen (one that arrives meanwhile is kept)
+    async deleteAllStaff() {
+      const before = newestAt(this.staff_notifications)
+      if (!before) return
+      await api('/api/inbox/delete', { all: true, before })
+      this.staff_notifications = this.staff_notifications.filter((x) => x.createdAt > before)
+      this.saveCache()
+    },
 
     // Delete notices the landlord wrote: for everyone they were sent to
     async deleteNotices(ids) {
@@ -1063,3 +1426,8 @@ export const useRentalStore = defineStore('rental', {
     },
   },
 })
+
+// Dev only: when this file changes, reload the whole page. Without this, hot reload keeps the OLD store in
+// memory (Pinia reuses it by id), so new getters such as paymentById are missing and pages crash. Pinia's
+// acceptHMRUpdate is not used: it would reset the module's own variables (live channel, cachedFor, timers).
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())

@@ -5,6 +5,8 @@ import { KeyRound } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { useBillingStore } from '@/stores/billing'
 import Logo from '@/components/Logo.vue'
+import PasswordInput from '@/components/PasswordInput.vue'
+import { passwordProblem } from '@/lib/password'
 
 // Landlord's first sign-in: create their own password. Next: how big their business is, then pay.
 const auth = useAuthStore()
@@ -21,8 +23,9 @@ const firstName = computed(() => auth.user?.name?.split(' ')[0] ?? '')
 
 async function save() {
   error.value = ''
-  if (password.value.length < 8) {
-    error.value = 'Use at least 8 characters.'
+  const weak = passwordProblem(password.value, auth.user?.email)
+  if (weak) {
+    error.value = weak
     return
   }
   if (mismatch.value) {
@@ -63,12 +66,11 @@ async function signOut() {
       <form class="mt-8 space-y-4" @submit.prevent="save">
         <div>
           <label class="label" for="np">New password</label>
-          <input id="np" v-model="password" type="password" class="input" minlength="8" required autocomplete="new-password" />
-          <p class="mt-1 text-xs text-slate-500">At least 8 characters.</p>
+          <PasswordInput id="np" v-model="password" autocomplete="new-password" rules />
         </div>
         <div>
           <label class="label" for="cp">Confirm password</label>
-          <input id="cp" v-model="confirm" type="password" class="input" required autocomplete="new-password" />
+          <PasswordInput id="cp" v-model="confirm" autocomplete="new-password" />
           <p v-if="mismatch" class="field-error mt-1">Passwords do not match.</p>
         </div>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>

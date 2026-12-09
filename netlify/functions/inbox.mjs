@@ -1,5 +1,5 @@
-// Netlify Function: delete a message from your own inbox. Same as POST /api/inbox/delete in server/index.js.
-//   POST /api/inbox/delete { id } → { ok: true }
+// Netlify Function: delete messages from your own inbox. Same as POST /api/inbox/delete in server/index.js.
+//   POST /api/inbox/delete { id } | { ids } | { all: true, before } → { ok: true, deleted }  (see server/inbox.js)
 // Needs SUPABASE_SERVICE_ROLE_KEY in Netlify → Site configuration → Environment variables (scope: Functions).
 import { createClient } from '@supabase/supabase-js'
 import { HttpError, requireUserProfile } from '../../server/admin.js'

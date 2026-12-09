@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { Mail, KeyRound, Eye, EyeOff, CheckCircle2, ArrowLeft, ArrowRight, Loader2 } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import Logo from '@/components/Logo.vue'
+import { PASSWORD_RULES, passwordProblem } from '@/lib/password'
 
 // Tenant's first sign-in after their landlord gave them app access (signed in with their phone):
 // step 1 add their email, step 2 choose a password. Then straight into the app.
@@ -22,10 +23,7 @@ const pwInput = ref(null)
 
 const firstName = computed(() => auth.profile?.full_name?.split(' ')[0] ?? '')
 const emailOk = computed(() => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email.value.trim()))
-const rules = computed(() => [
-  { ok: password.value.length >= 8, label: 'At least 8 characters' },
-  { ok: /[A-Za-z]/.test(password.value) && /\d/.test(password.value), label: 'Letters and numbers' },
-])
+const rules = computed(() => PASSWORD_RULES.map((r) => ({ ok: r.test(password.value), label: r.label })))
 const mismatch = computed(() => confirm.value && password.value !== confirm.value)
 const passwordOk = computed(() => rules.value.every((r) => r.ok) && password.value === confirm.value)
 
@@ -40,7 +38,7 @@ async function next() {
 async function finish() {
   error.value = ''
   if (!passwordOk.value) {
-    error.value = mismatch.value ? 'The passwords do not match.' : 'Your password needs at least 8 characters, with letters and numbers.'
+    error.value = mismatch.value ? 'The passwords do not match.' : passwordProblem(password.value)
     return
   }
   busy.value = true

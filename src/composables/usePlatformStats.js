@@ -35,14 +35,16 @@ export function usePlatformStats() {
   // The same tenants as the Overdue filter on the Tenants page
   const overdueTenants = computed(() => rental.tenants.filter((t) => t.propertyId && rental.payStateFor(t.id)?.late).length)
 
-  // Money received per calendar month (by the day it came in)
-  const byMonth = computed(() =>
-    lastPeriods(6).map((period) => ({
-      period,
-      label: shortMonth(period),
-      value: rental.payment_receipts.filter((r) => monthOf(r.receivedAt) === period).reduce((s, r) => s + r.amount, 0),
-    })),
-  )
+  // Money received per calendar month (by the day it came in). Every receipt is read once.
+  const byMonth = computed(() => {
+    const periods = lastPeriods(6)
+    const sums = new Map(periods.map((p) => [p, 0]))
+    for (const r of rental.payment_receipts) {
+      const m = monthOf(r.receivedAt)
+      if (sums.has(m)) sums.set(m, sums.get(m) + r.amount)
+    }
+    return periods.map((period) => ({ period, label: shortMonth(period), value: sums.get(period) }))
+  })
 
   const channels = computed(() => {
     const out = { 'Mobile money': { label: 'Mobile money', value: 0, count: 0 }, Cash: { label: 'Cash', value: 0, count: 0 } }
@@ -62,18 +64,25 @@ export function usePlatformStats() {
     return { total, used, vacant: total - used, rate: total ? Math.round((used / total) * 100) : 0 }
   })
 
-  const landlordName = (id) => rental.landlords.find((l) => l.id === id)?.name ?? 'Unknown landlord'
+  // Instant lookups (lists of every row are read once, not once per row shown)
+  const landlordIndex = computed(() => {
+    const m = new Map()
+    for (const l of rental.landlords) if (!m.has(l.id)) m.set(l.id, l)
+    return m
+  })
+  const landlordName = (id) => landlordIndex.value.get(id)?.name ?? 'Unknown landlord'
 
   // Collected per landlord, largest first
-  const byLandlord = computed(() =>
-    rental.landlords
+  const byLandlord = computed(() => {
+    const pays = rental.paymentsByLandlord
+    return rental.landlords
       .map((l) => ({
         id: l.id,
         label: l.name ?? l.email,
-        value: rental.payments.filter((p) => p.landlordId === l.id).reduce((s, p) => s + p.amountPaid, 0),
+        value: (pays.get(l.id) ?? []).reduce((s, p) => s + p.amountPaid, 0),
       }))
-      .sort((a, b) => b.value - a.value),
-  )
+      .sort((a, b) => b.value - a.value)
+  })
 
   const recentReceipts = computed(() => [...rental.payment_receipts].sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt))))
 

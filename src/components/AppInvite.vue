@@ -9,7 +9,7 @@ import { SITE } from '@/lib/site'
 import AppLink from './AppLink.vue'
 
 // Landlord: "Send on WhatsApp" + "Copy the link" for a tenant who has been given app access. The link is Renta UG's own
-// address (rentaug.netlify.app): it opens on any phone, in the browser, with nothing to install. Their number is in
+// address (rentaug.store): it opens on any phone, in the browser, with nothing to install. Their number is in
 // the message. The server is still asked first, because it knows whether the tenant has registered already.
 // Once the tenant has registered (recorded in the database) both buttons go, and the app icon takes their place.
 const props = defineProps({ tenantId: { type: String, required: true } })

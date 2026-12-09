@@ -2,7 +2,7 @@
 import BaseSelect from '@/components/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { Search, Building2, House, DoorOpen, Wallet } from '@lucide/vue'
-import { useRentalStore } from '@/stores/rental'
+import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { searcher } from '@/lib/search'
 import { usePlatformStats } from '@/composables/usePlatformStats'
@@ -28,7 +28,7 @@ const list = computed(() => {
     .filter((x) => (show.value === 'all' ? true : show.value === 'vacant' ? !x.tenant : Boolean(x.tenant)))
     .filter((x) => !landlordFilter.value || x.landlordId === landlordFilter.value)
     .filter((x) => hit(x.place, x.location, x.landlord, x.tenant?.name, x.tenant?.phone))
-    .sort((a, b) => a.landlord.localeCompare(b.landlord) || a.place.localeCompare(b.place, undefined, { numeric: true }))
+    .sort((a, b) => a.landlord.localeCompare(b.landlord) || naturalCompare(a.place, b.place))
 })
 const rentRoll = computed(() => rental.properties.filter((x) => rental.tenantForProperty(x.id)).reduce((s, x) => s + x.rent, 0))
 </script>

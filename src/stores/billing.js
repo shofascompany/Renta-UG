@@ -31,14 +31,19 @@ const mapPayment = (r) => ({
   note: r.note ?? null,
   createdAt: r.created_at,
 })
+// Package names: small · big
+export const tierName = (t) => (t === 'big' ? 'Big scale' : 'Small scale')
 // How a subscription payment was made, for lists: "MTN", "Airtel", "Cash"
 export const paidWith = (network) => ({ mtn: 'MTN', airtel: 'Airtel', cash: 'Cash' })[network] ?? network ?? ''
 // Prices per scale: small (few houses / rooms) and big (many). Falls back to the single prices of
 // database/45 if 46 hasn't been run yet.
+// The yearly price is never typed: 12 months of the monthly price, less 10% (database/68 does the same)
+export const YEARLY_DISCOUNT = 10
+export const yearlyFromMonthly = (monthly) => Math.round((Number(monthly) || 0) * 12 * (100 - YEARLY_DISCOUNT) / 100)
 const mapSettings = (r) => ({
   prices: {
-    small: { monthly: Number(r?.small_monthly ?? r?.monthly_price ?? 55000), yearly: Number(r?.small_yearly ?? r?.yearly_price ?? 650000) },
-    big: { monthly: Number(r?.big_monthly ?? 105000), yearly: Number(r?.big_yearly ?? 1200000) },
+    small: { monthly: Number(r?.small_monthly ?? r?.monthly_price ?? 55000), yearly: yearlyFromMonthly(r?.small_monthly ?? r?.monthly_price ?? 55000) },
+    big: { monthly: Number(r?.big_monthly ?? 105000), yearly: yearlyFromMonthly(r?.big_monthly ?? 105000) },
   },
   smallMaxUnits: Number(r?.small_max_units ?? 10),
   accounts: [
@@ -213,12 +218,12 @@ export const useBillingStore = defineStore('billing', {
     grantDays(landlordId, days, note) {
       return this.rpc('admin_grant_subscription', { p_landlord: landlordId, p_days: Math.round(Number(days) || 0), p_note: note ?? '' })
     },
-    saveSettings({ smallMonthly, smallYearly, bigMonthly, bigYearly, smallMaxUnits, mtnPhone, mtnName, airtelPhone, airtelName }) {
+    saveSettings({ smallMonthly, bigMonthly, smallMaxUnits, mtnPhone, mtnName, airtelPhone, airtelName }) {
       const n = (v) => Math.round(Number(String(v ?? '').replace(/[^\d]/g, '')) || 0)
+      // Yearly = 12 months less 10%: the database works it out again itself (68), these only match it
       return this.rpc('admin_save_billing_settings', {
-        p_small_monthly: n(smallMonthly), p_small_yearly: n(smallYearly),
-        p_big_monthly: n(bigMonthly), p_big_yearly: n(bigYearly),
-        p_small_max_units: n(smallMaxUnits),
+        p_small_monthly: n(smallMonthly), p_small_yearly: yearlyFromMonthly(n(smallMonthly)),
+        p_big_monthly: n(bigMonthly), p_big_yearly: yearlyFromMonthly(n(bigMonthly)), p_small_max_units: n(smallMaxUnits),
         p_trial_days: 0, // no free trial
         p_mtn_phone: mtnPhone ?? '', p_mtn_name: mtnName ?? '',
         p_airtel_phone: airtelPhone ?? '', p_airtel_name: airtelName ?? '',

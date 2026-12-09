@@ -1,21 +1,19 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ArrowDownLeft, Banknote, Search, Download, ImageDown, Loader2, MessageCircle } from '@lucide/vue'
+import { ArrowLeft, ArrowDownLeft, Banknote, Search, Download } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { searcher } from '@/lib/search'
-import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { useRentAnalytics, downloadCSV, longMonth, periodOf } from '@/composables/useRentAnalytics'
 import { formatUGX, formatDate, formatPeriod } from '@/utils/format'
 import ListRow from '@/components/admin/ListRow.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 // Every amount received, grouped by month. Tap a row → the payment's own page (the whole payment, its receipt,
-// WhatsApp and Reverse payment: PaymentDetailView).
+// WhatsApp and Reverse payment: PaymentDetailView). The receipt is downloaded or shared from there only.
 const rental = useRentalStore()
 const a = useRentAnalytics()
-const { saving, saveRevenue, shareRevenue, canShare } = useReceiptDownload() // receipts as images, like the tenant's
 const route = useRoute()
 const router = useRouter()
 
@@ -133,16 +131,6 @@ function exportCSV() {
             value-class="text-emerald-700"
             @click="openPayment(r)"
           >
-            <template #below>
-              <!-- (a span: the row itself is already a button) -->
-              <span role="button" tabindex="0" class="rc-link mt-1.5" :aria-label="`Download the receipt for ${formatUGX(r.amount)}`" @click.stop="saveRevenue(r)" @keydown.enter.stop.prevent="saveRevenue(r)">
-                <Loader2 v-if="saving === r.id" class="size-3.5 animate-spin" /><ImageDown v-else class="size-3.5" />
-                {{ saving === r.id ? 'Saving…' : 'Receipt' }}
-              </span>
-              <span v-if="canShare" role="button" tabindex="0" class="rc-link rc-wa mt-1.5 ml-1.5" :aria-label="`Share the receipt for ${formatUGX(r.amount)} on WhatsApp`" @click.stop="shareRevenue(r)" @keydown.enter.stop.prevent="shareRevenue(r)">
-                <MessageCircle class="size-3.5" /> WhatsApp
-              </span>
-            </template>
             <template #icon>
               <span class="icon-disc" :class="r.channel === 'Cash' ? 'disc-amber' : 'disc-emerald'">
                 <Banknote v-if="r.channel === 'Cash'" class="size-5" />
@@ -157,9 +145,3 @@ function exportCSV() {
     <div v-if="!groups.length" class="sheet mt-6"><EmptyState kind="money" :title="a.revenue.value.length ? 'No payments match' : 'No revenue yet'" :text="a.revenue.value.length ? 'Try another search or filter.' : 'Payments from tenants appear here as they come in.'" /></div>
   </div>
 </template>
-
-<style scoped>
-.rc-link { display: inline-flex; align-items: center; gap: 0.3rem; border-radius: 9999px; padding: 0.15rem 0.55rem; font-size: 0.72rem; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50); }
-.rc-link:active { transform: scale(0.96); }
-.rc-wa { color: #128c4a; background: #e8f8ef; }
-</style>

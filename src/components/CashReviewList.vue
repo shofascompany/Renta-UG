@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Banknote, CheckCircle2, XCircle, Clock, Smartphone, UserCog, MessageSquareQuote, HandCoins, ImageDown, Loader2, Equal, MessageCircle, RotateCcw } from '@lucide/vue'
+import { Banknote, Landmark, CheckCircle2, XCircle, Clock, Smartphone, UserCog, MessageSquareQuote, HandCoins, ImageDown, Loader2, Equal, MessageCircle, RotateCcw } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { prettyPhone } from '@/lib/networks'
+import { methodText } from '@/lib/payMethods'
 import { useAuthStore } from '@/stores/auth'
 import { formatUGX, formatDate } from '@/utils/format'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
@@ -100,13 +101,13 @@ async function reject() {
 }
 
 const NET = { mtn: 'MTN', airtel: 'Airtel' }
-const methodText = (c) => (c.method === 'mobile_money' ? `Mobile money${c.network ? ` · ${NET[c.network]}` : ''}` : 'Cash')
 
 const statusStyle = {
   pending: 'bg-amber-50 text-amber-700 ring-amber-600/20',
   confirmed: 'bg-emerald-50 text-emerald-700 ring-emerald-600/15',
   rejected: 'bg-red-50 text-red-700 ring-red-600/15',
   reversed: 'bg-slate-100 text-slate-600 ring-slate-500/20',
+  cancelled: 'bg-slate-100 text-slate-600 ring-slate-500/20',
 }
 const statusText = (c) =>
   c.status === 'pending'
@@ -115,7 +116,9 @@ const statusText = (c) =>
       ? `Confirmed by ${c.reviewedRole === 'superadmin' ? 'Renta UG' : 'landlord'}`
       : c.status === 'reversed'
         ? `Reversed by ${c.reversedRole === 'superadmin' ? 'Renta UG' : 'landlord'}`
-        : 'Rejected'
+        : c.status === 'cancelled'
+          ? 'Cancelled by tenant'
+          : 'Rejected'
 </script>
 
 <template>
@@ -127,8 +130,9 @@ const statusText = (c) =>
     <ul v-if="items.length" class="divide-y divide-slate-100">
       <li v-for="c in items" :key="c.id" class="px-4 py-4 sm:px-5">
         <div class="flex items-start gap-3.5">
-          <span class="flex size-10 shrink-0 items-center justify-center rounded-xl" :class="c.method === 'mobile_money' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'">
+          <span class="flex size-10 shrink-0 items-center justify-center rounded-xl" :class="c.method === 'mobile_money' ? 'bg-amber-50 text-amber-700' : c.method === 'bank' ? 'bg-sky-50 text-sky-700' : 'bg-emerald-50 text-emerald-700'">
             <Smartphone v-if="c.method === 'mobile_money'" class="size-5" />
+            <Landmark v-else-if="c.method === 'bank'" class="size-5" />
             <Banknote v-else class="size-5" />
           </span>
           <div class="min-w-0 flex-1">
@@ -158,10 +162,15 @@ const statusText = (c) =>
               <span v-if="c.status === 'confirmed' && c.confirmedAmount !== c.amount">Reported {{ formatUGX(c.amount) }}</span>
             </p>
             <p v-if="c.payerPhone" class="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
-              Sent from <strong class="text-slate-800">{{ prettyPhone(c.payerPhone) }}</strong>, registered to <strong class="text-slate-800">{{ c.payerName }}</strong>
+              Sent from <strong class="text-slate-800">{{ prettyPhone(c.payerPhone) }}</strong><template v-if="c.payerName">, registered to <strong class="text-slate-800">{{ c.payerName }}</strong></template>
               <span class="block text-[11px] text-amber-700">Given by the tenant, not checked. Check your {{ NET[c.network] ?? 'mobile money' }} messages before you confirm.</span>
             </p>
+            <p v-else-if="c.method === 'bank' && c.txnRef" class="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
+              Paid from <strong class="text-slate-800">{{ c.payerBank }}</strong>, account name <strong class="text-slate-800">{{ c.payerName }}</strong>, reference <strong class="font-mono text-slate-800">{{ c.txnRef }}</strong>
+              <span class="block text-[11px] text-amber-700">Given by the tenant, not checked. Find it on your bank statement before you confirm.</span>
+            </p>
             <p v-else-if="c.note" class="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">“{{ c.note }}”</p>
+            <p v-if="c.status === 'confirmed' && c.debtDays" class="mt-1.5 text-xs text-slate-500">Paid {{ c.debtDays }} debt day{{ c.debtDays === 1 ? '' : 's' }} first · +{{ c.daysAdded ?? 0 }} day{{ c.daysAdded === 1 ? '' : 's' }} added</p>
             <p v-if="c.status === 'rejected' && c.rejectReason" class="field-error mt-1.5">Reason: {{ c.rejectReason }}</p>
 
             <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -205,12 +214,18 @@ const statusText = (c) =>
             <div><dt class="text-xs text-slate-500">Date</dt><dd class="font-medium text-slate-900">{{ formatDate(confirming.paidOn) }}</dd></div>
             <template v-if="confirming.payerPhone">
               <div><dt class="text-xs text-slate-500">Paid from</dt><dd class="font-medium text-slate-900">{{ prettyPhone(confirming.payerPhone) }}</dd></div>
-              <div><dt class="text-xs text-slate-500">Registered name <span class="text-amber-700">(given by the tenant, not checked)</span></dt><dd class="font-medium text-slate-900">{{ confirming.payerName }}</dd></div>
+              <div v-if="confirming.payerName"><dt class="text-xs text-slate-500">Registered name <span class="text-amber-700">(given by the tenant, not checked)</span></dt><dd class="font-medium text-slate-900">{{ confirming.payerName }}</dd></div>
+            </template>
+            <template v-if="confirming.method === 'bank'">
+              <div><dt class="text-xs text-slate-500">Paid from bank</dt><dd class="font-medium text-slate-900">{{ confirming.payerBank }}</dd></div>
+              <div><dt class="text-xs text-slate-500">Account name <span class="text-amber-700">(not checked)</span></dt><dd class="font-medium text-slate-900">{{ confirming.payerName }}</dd></div>
+              <div><dt class="text-xs text-slate-500">Reference</dt><dd class="font-mono font-medium text-slate-900">{{ confirming.txnRef }}</dd></div>
             </template>
             <div><dt class="text-xs text-slate-500">Unpaid rent now</dt><dd class="font-medium text-slate-900 tabular-nums">{{ formatUGX(owedBy(confirming)) }}</dd></div>
           </dl>
           <p v-if="confirming.note" class="mt-3 rounded-xl bg-white/70 px-3 py-2 text-xs text-slate-700">“{{ confirming.note }}”</p>
           <p v-if="confirming.method === 'mobile_money'" class="mt-2 text-xs text-slate-600">Check your phone for this money before confirming.</p>
+          <p v-else-if="confirming.method === 'bank'" class="mt-2 text-xs text-slate-600">Find this money on your bank statement (by the reference) before confirming.</p>
         </div>
 
         <!-- What the landlord actually received: can be corrected -->

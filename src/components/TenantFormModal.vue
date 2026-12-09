@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { UserPlus, DoorOpen, AtSign, User, Info, Contact, CalendarDays, Wallet } from '@lucide/vue'
-import { useRentalStore } from '@/stores/rental'
+import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { formatUGX } from '@/utils/format'
 import { isoDay } from '@/utils/rentCycle'
 import BaseModal from './BaseModal.vue'
@@ -44,7 +44,7 @@ const placeRent = computed(() => rental.propertyById(propertyId.value)?.rent ?? 
 const vacant = computed(() =>
   rental.properties
     .filter((p) => !rental.tenantForProperty(p.id))
-    .sort((a, b) => rental.placeName(a.id).localeCompare(rental.placeName(b.id), undefined, { numeric: true })),
+    .sort((a, b) => naturalCompare(rental.placeName(a.id), rental.placeName(b.id))),
 )
 
 // Vacant places as dropdown options, grouped under their rental business

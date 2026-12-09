@@ -108,7 +108,7 @@ const vacantLoss = computed(() => sum(rental.properties.filter((x) => !occupiedS
 const occupancyByLandlord = computed(() =>
   rental.landlords
     .map((l) => {
-      const mine = rental.properties.filter((x) => x.landlordId === l.id)
+      const mine = rental.propertiesByLandlord.get(l.id) ?? []
       return { label: l.name ?? l.email, value: pct(mine.filter((x) => occupiedSet.value.has(x.id)).length, mine.length), sub: `${mine.length} place${mine.length === 1 ? '' : 's'}` }
     })
     .filter((r) => r.sub !== '0 places')
@@ -116,7 +116,7 @@ const occupancyByLandlord = computed(() =>
 )
 const topPlaces = computed(() =>
   rental.properties
-    .map((x) => ({ label: rental.placeName(x.id), value: sum(rental.payments.filter((y) => y.propertyId === x.id), (y) => y.amountPaid) }))
+    .map((x) => ({ label: rental.placeName(x.id), value: sum(rental.paymentsByProperty.get(x.id) ?? [], (y) => y.amountPaid) }))
     .filter((r) => r.value)
     .sort((a, b) => b.value - a.value),
 )

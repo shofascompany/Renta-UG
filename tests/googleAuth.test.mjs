@@ -1,0 +1,322 @@
+// Continue with Google (server/googleAuth.js). No network and no real Google account: tokens are signed here with a
+// throwaway RSA key that a test-only Google client trusts, so the real google-auth-library signature check runs.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, createSign } from 'node:crypto'
+import { OAuth2Client } from 'google-auth-library'
+import { googleAuth, verifyCredential, checkPayload, checkOrigin, makeTicket, readTicket } from '../server/googleAuth.js'
+
+const CLIENT_ID = 'test-client.apps.googleusercontent.com'
+const ORIGIN = 'https://rentaug.store'
+const ENV = { GOOGLE_CLIENT_ID: CLIENT_ID, SUPABASE_SERVICE_ROLE_KEY: 'test-secret' }
+const now = () => Math.floor(Date.now() / 1000)
+
+// ── A test "Google": its own key pair ──
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const PEM = publicKey.export({ type: 'spki', format: 'pem' })
+const b64 = (v) => Buffer.from(JSON.stringify(v)).toString('base64url')
+function sign(claims, key = privateKey) {
+  const data = `${b64({ alg: 'RS256', kid: 'test', typ: 'JWT' })}.${b64(claims)}`
+  const sig = createSign('RSA-SHA256').update(data).sign(key).toString('base64url')
+  return `${data}.${sig}`
+}
+const claims = (over = {}) => ({
+  iss: 'https://accounts.google.com',
+  aud: CLIENT_ID,
+  sub: '1098765432101234567',
+  email: 'Amina.Nakato@gmail.com',
+  email_verified: true,
+  name: 'Amina Nakato',
+  picture: 'https://lh3.googleusercontent.com/a/abc',
+  iat: now() - 10,
+  exp: now() + 3600,
+  jti: Math.random().toString(36).slice(2),
+  ...over,
+})
+class TestGoogle extends OAuth2Client {
+  async getFederatedSignonCertsAsync() {
+    return { certs: { test: PEM }, format: 'PEM' }
+  }
+}
+const testVerify = (credential) => verifyCredential(credential, CLIENT_ID, new TestGoogle())
+
+// ── An in-memory stand-in for the Supabase service client (only what googleAuth.js uses) ──
+function fakeDb({ profiles = [], identities = [], passwords = [] } = {}) {
+  const old = new Date(Date.now() - 86_400_000).toISOString()
+  const tables = {
+    profiles: profiles.map((p) => ({ role: 'tenant', active: true, must_change_password: false, avatar_url: null, created_at: old, ...p })),
+    google_identities: identities.map((i) => ({ ...i })),
+    google_token_uses: [],
+    login_failures: [],
+  }
+  const created = []
+  const deleted = []
+  const tokens = {} // access token → user
+  let n = 0
+  function from(name) {
+    let op = 'select'
+    let payload = null
+    let head = false
+    let single = false
+    let limit = null
+    const filters = []
+    const run = () => {
+      const rows = (tables[name] ??= [])
+      const match = (r) => filters.every((f) => f(r))
+      if (op === 'insert') {
+        for (const v of [payload].flat()) {
+          const dup =
+            (name === 'google_identities' && rows.some((r) => r.google_sub === v.google_sub || r.user_id === v.user_id)) ||
+            (name === 'google_token_uses' && rows.some((r) => r.token_hash === v.token_hash))
+          if (dup) return { error: { code: '23505', message: 'duplicate key value' } }
+          rows.push({ ...v })
+        }
+        return { error: null }
+      }
+      if (op === 'upsert') {
+        const i = rows.findIndex((r) => r.key === payload.key)
+        if (i >= 0) rows[i] = { ...payload }
+        else rows.push({ ...payload })
+        return { error: null }
+      }
+      if (op === 'update') {
+        rows.filter(match).forEach((r) => Object.assign(r, payload))
+        return { error: null }
+      }
+      if (op === 'delete') {
+        tables[name] = rows.filter((r) => !match(r))
+        return { error: null }
+      }
+      let found = rows.filter(match)
+      if (head) return { count: found.length, error: null }
+      if (limit) found = found.slice(0, limit)
+      return single ? { data: found[0] ?? null, error: null } : { data: found, error: null }
+    }
+    const b = {
+      select: (_c, o) => ((head = Boolean(o?.head)), b),
+      insert: (v) => ((op = 'insert'), (payload = v), b),
+      update: (v) => ((op = 'update'), (payload = v), b),
+      upsert: (v) => ((op = 'upsert'), (payload = v), b),
+      delete: () => ((op = 'delete'), b),
+      eq: (c, v) => (filters.push((r) => r[c] === v), b),
+      is: (c, v) => (filters.push((r) => (r[c] ?? null) === v), b),
+      ilike: (c, v) => {
+        const want = v.replace(/\\(.)/g, '$1').toLowerCase()
+        filters.push((r) => String(r[c] ?? '').toLowerCase() === want)
+        return b
+      },
+      like: (c, v) => (filters.push((r) => String(r[c] ?? '').startsWith(v.replace(/%$/, ''))), b),
+      lt: (c, v) => (filters.push((r) => r[c] < v), b),
+      gte: (c, v) => (filters.push((r) => r[c] >= v), b),
+      limit: (x) => ((limit = x), b),
+      maybeSingle: () => ((single = true), b),
+      then: (resolve, reject) => {
+        try {
+          resolve(run())
+        } catch (e) {
+          reject(e)
+        }
+      },
+    }
+    return b
+  }
+  const db = {
+    tables,
+    created,
+    deleted,
+    from,
+    signInAs(userId) {
+      const token = `access-${userId}`
+      tokens[token] = { id: userId }
+      return `Bearer ${token}`
+    },
+    rpc: async (fn, { p_user }) => {
+      assert.equal(fn, 'sign_in_methods')
+      const g = tables.google_identities.find((i) => i.user_id === p_user)
+      return { data: { password: passwords.includes(p_user), google: g ? { email: g.google_email } : null }, error: null }
+    },
+    auth: {
+      getUser: async (token) => (tokens[token] ? { data: { user: tokens[token] }, error: null } : { data: { user: null }, error: { message: 'invalid JWT' } }),
+      admin: {
+        createUser: async ({ email, password, user_metadata }) => {
+          const id = `new-${++n}`
+          created.push({ id, email, password, user_metadata })
+          tables.profiles.push({ id, email, full_name: user_metadata.full_name, role: 'tenant', active: true, must_change_password: false, avatar_url: null, auth_provider: 'email', created_at: new Date().toISOString() })
+          return { data: { user: { id } }, error: null }
+        },
+        generateLink: async ({ type, email }) => ({ data: { properties: { hashed_token: `${type}:${email}` } }, error: null }),
+        deleteUser: async (id) => {
+          deleted.push(id)
+          tables.profiles = tables.profiles.filter((p) => p.id !== id)
+          return { error: null }
+        },
+      },
+    },
+  }
+  return db
+}
+const call = (db, step, req = {}) => googleAuth(db, step, { origin: ORIGIN, ip: '203.0.113.7', env: ENV, verify: testVerify, ...req })
+
+// ── The token itself ──
+
+test('google: a properly signed token is accepted and only the needed fields are kept', async () => {
+  const g = await testVerify(sign(claims()))
+  assert.equal(g.sub, '1098765432101234567')
+  assert.equal(g.email, 'amina.nakato@gmail.com') // lower case
+  assert.equal(g.name, 'Amina Nakato')
+  assert.equal(g.picture, 'https://lh3.googleusercontent.com/a/abc')
+})
+
+test('google: forged, expired, wrong-audience, wrong-issuer and unverified tokens are refused', async () => {
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
+  await assert.rejects(testVerify(sign(claims(), other)), { status: 401 }) // not signed by "Google"
+  await assert.rejects(testVerify(sign(claims({ exp: now() - 3600, iat: now() - 7200 }))), { status: 401 })
+  await assert.rejects(testVerify(sign(claims({ aud: 'someone-else.apps.googleusercontent.com' }))), { status: 401 })
+  await assert.rejects(testVerify(sign(claims({ iss: 'https://evil.example.com' }))), { status: 401 })
+  await assert.rejects(testVerify(sign(claims({ email_verified: false }))), { status: 403 })
+  await assert.rejects(testVerify('not-a-token'), { status: 400 })
+  await assert.rejects(verifyCredential(sign(claims()), ''), { status: 503 }) // not set up
+})
+
+test('google: only Google\'s two issuers pass (the library also allows "googleapis.com"; we do not)', async () => {
+  await assert.rejects(testVerify(sign(claims({ iss: 'googleapis.com' }))), { status: 401 })
+  assert.equal((await testVerify(sign(claims({ iss: 'accounts.google.com' })))).sub, '1098765432101234567')
+  assert.throws(() => checkPayload(claims({ sub: '' }), CLIENT_ID), { status: 401 })
+  assert.equal(checkPayload(claims({ picture: 'http://lh3.googleusercontent.com/x' }), CLIENT_ID).picture, null) // https only
+  assert.equal(checkPayload(claims({ picture: 'https://evil.example.com/x.png' }), CLIENT_ID).picture, null)
+})
+
+test('google: the error never contains the token', async () => {
+  const token = sign(claims({ aud: 'wrong' }))
+  await assert.rejects(testVerify(token), (e) => !String(e.message).includes(token.split('.')[1]))
+})
+
+test('google: only this website may ask', async () => {
+  assert.doesNotThrow(() => checkOrigin('https://rentaug.store', {}))
+  assert.doesNotThrow(() => checkOrigin('http://localhost:5173', {}))
+  assert.throws(() => checkOrigin('https://evil.example.com', {}), { status: 403 })
+  assert.throws(() => checkOrigin(undefined, {}), { status: 403 })
+  await assert.rejects(call(fakeDb(), 'sign-in', { origin: 'https://evil.example.com', body: { credential: sign(claims()) } }), { status: 403 })
+})
+
+// ── Accounts ──
+
+test('google: a new Google user gets a new tenant account with no password, named from Google', async () => {
+  const db = fakeDb()
+  const res = await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  assert.equal(res.status, 'created')
+  assert.equal(res.tokenHash, 'magiclink:amina.nakato@gmail.com')
+  assert.equal(db.created.length, 1)
+  assert.equal(db.created[0].password, undefined)
+  assert.equal(db.created[0].user_metadata.full_name, 'Amina Nakato')
+  const profile = db.tables.profiles[0]
+  assert.equal(profile.role, 'tenant')
+  assert.equal(profile.auth_provider, 'google')
+  assert.equal(db.tables.google_identities[0].google_sub, '1098765432101234567')
+})
+
+test('google: signing in again finds the same account by Google id: no duplicate', async () => {
+  const db = fakeDb()
+  await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  const again = await call(db, 'sign-in', { body: { credential: sign(claims({ email: 'new.address@gmail.com' })) } }) // email changed at Google
+  assert.equal(again.status, 'signed_in')
+  assert.equal(again.tokenHash, 'magiclink:amina.nakato@gmail.com') // still the same Renta account
+  assert.equal(db.created.length, 1)
+  assert.equal(db.tables.profiles.length, 1)
+})
+
+test('google: the same token can not be used twice', async () => {
+  const db = fakeDb()
+  const credential = sign(claims())
+  await call(db, 'sign-in', { body: { credential } })
+  await assert.rejects(call(db, 'sign-in', { body: { credential } }), { status: 401 })
+})
+
+test('google: an existing email/password account is NOT merged: password login first, then linked', async () => {
+  const db = fakeDb({ profiles: [{ id: 'amina', email: 'amina.nakato@gmail.com', full_name: 'Amina N. (edited)' }], passwords: ['amina'] })
+  const res = await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  assert.equal(res.status, 'link_required')
+  assert.equal(res.tokenHash, undefined) // no session without the password
+  assert.equal(db.created.length, 0)
+  assert.equal(db.tables.google_identities.length, 0)
+
+  // Without logging in, the ticket is useless
+  await assert.rejects(call(db, 'link', { body: { ticket: res.ticket } }), { status: 401 })
+  // Logged in to a DIFFERENT account: refused
+  db.tables.profiles.push({ id: 'other', email: 'other@gmail.com', role: 'tenant', active: true })
+  await assert.rejects(call(db, 'link', { body: { ticket: res.ticket }, authorization: db.signInAs('other') }), { status: 403 })
+  // Logged in to that account with its password: linked
+  const linked = await call(db, 'link', { body: { ticket: res.ticket }, authorization: db.signInAs('amina') })
+  assert.equal(linked.ok, true)
+  assert.equal(db.tables.google_identities[0].user_id, 'amina')
+  const amina = db.tables.profiles.find((p) => p.id === 'amina')
+  assert.equal(amina.full_name, 'Amina N. (edited)') // name never overwritten
+  assert.equal(amina.avatar_url, 'https://lh3.googleusercontent.com/a/abc') // empty picture filled once
+
+  // Next time: straight in
+  const next = await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  assert.equal(next.status, 'signed_in')
+})
+
+test('google: a picture the person already has is never replaced', async () => {
+  const db = fakeDb({ profiles: [{ id: 'amina', email: 'amina.nakato@gmail.com', avatar_url: 'https://x.supabase.co/me.png' }], identities: [{ user_id: 'amina', google_sub: '1098765432101234567', google_email: 'amina.nakato@gmail.com' }] })
+  await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  assert.equal(db.tables.profiles[0].avatar_url, 'https://x.supabase.co/me.png')
+})
+
+test('google: a tampered or expired link ticket is refused', () => {
+  const g = { sub: '1', email: 'a@gmail.com' }
+  const t = makeTicket(g, 'secret')
+  assert.equal(readTicket(t, 'secret').email, 'a@gmail.com')
+  const [data, mac] = t.split('.')
+  const forged = Buffer.from(JSON.stringify({ v: 1, sub: '1', email: 'victim@gmail.com', exp: Date.now() + 60_000 })).toString('base64url')
+  assert.throws(() => readTicket(`${forged}.${mac}`, 'secret'), { status: 400 })
+  assert.throws(() => readTicket(`${data}.${mac}`, 'other-secret'), { status: 400 })
+  assert.throws(() => readTicket(makeTicket(g, 'secret', Date.now() - 11 * 60_000), 'secret'), { status: 400 })
+})
+
+test('google: the main admin, suspended accounts and unfinished first sign-ins are refused', async () => {
+  const admin = fakeDb({ profiles: [{ id: 'boss', email: 'amina.nakato@gmail.com', role: 'superadmin' }] })
+  await assert.rejects(call(admin, 'sign-in', { body: { credential: sign(claims()) } }), { status: 403 })
+  const suspended = fakeDb({ profiles: [{ id: 'l1', email: 'amina.nakato@gmail.com', role: 'landlord', active: false }] })
+  await assert.rejects(call(suspended, 'sign-in', { body: { credential: sign(claims()) } }), { status: 403 })
+  const firstTime = fakeDb({ profiles: [{ id: 'l2', email: 'amina.nakato@gmail.com', role: 'landlord', must_change_password: true }] })
+  await assert.rejects(call(firstTime, 'sign-in', { body: { credential: sign(claims()) } }), { status: 409 })
+  for (const db of [admin, suspended, firstTime]) assert.equal(db.created.length, 0)
+})
+
+test('google: one Google account can not be linked to two Renta accounts', async () => {
+  const db = fakeDb({
+    profiles: [
+      { id: 'a', email: 'amina.nakato@gmail.com' },
+      { id: 'b', email: 'amina.nakato@gmail.com.other' },
+    ],
+    identities: [{ user_id: 'b', google_sub: '1098765432101234567', google_email: 'amina.nakato@gmail.com' }],
+  })
+  await assert.rejects(call(db, 'link', { body: { credential: sign(claims()) }, authorization: db.signInAs('a') }), { status: 409 })
+})
+
+test('google: unlinking needs a password on the account, so nobody is locked out', async () => {
+  const id = { user_id: 'g', google_sub: '1098765432101234567', google_email: 'amina.nakato@gmail.com' }
+  const googleOnly = fakeDb({ profiles: [{ id: 'g', email: 'amina.nakato@gmail.com' }], identities: [id] })
+  await assert.rejects(call(googleOnly, 'unlink', { authorization: googleOnly.signInAs('g') }), { status: 409 })
+  assert.equal(googleOnly.tables.google_identities.length, 1)
+  const both = fakeDb({ profiles: [{ id: 'g', email: 'amina.nakato@gmail.com' }], identities: [id], passwords: ['g'] })
+  assert.deepEqual(await call(both, 'unlink', { authorization: both.signInAs('g') }), { ok: true })
+  assert.equal(both.tables.google_identities.length, 0)
+})
+
+test('google: too many tries from one connection are slowed down', async () => {
+  const db = fakeDb()
+  for (let i = 0; i < 20; i++) await assert.rejects(call(db, 'sign-in', { body: { credential: 'bad' } }), { status: 400 })
+  await assert.rejects(call(db, 'sign-in', { body: { credential: 'bad' } }), { status: 429 })
+  // Another connection is not affected
+  await assert.rejects(call(db, 'sign-in', { ip: '198.51.100.9', body: { credential: 'bad' } }), { status: 400 })
+})
+
+test('google: not set up (no client ID) gives a friendly answer, not a crash', async () => {
+  await assert.rejects(call(fakeDb(), 'sign-in', { env: { SUPABASE_SERVICE_ROLE_KEY: 'x' }, body: { credential: sign(claims()) } }), {
+    status: 503,
+    message: /not set up/,
+  })
+})

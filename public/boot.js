@@ -4,7 +4,8 @@
 try {
   var lightOnly = ['/', '/login', '/signup', '/verify-email', '/forgot-password', '/reset-password', '/admin2026', '/privacy', '/terms', '/delete-account']
   var path = location.pathname.replace(/\/+$/, '') || '/'
-  if (matchMedia('(prefers-color-scheme: dark)').matches && lightOnly.indexOf(path) === -1) {
+  var room = path === '/r' || path.indexOf('/r/') === 0 // a room's QR code welcome page
+  if (matchMedia('(prefers-color-scheme: dark)').matches && lightOnly.indexOf(path) === -1 && !room) {
     document.documentElement.classList.add('dark')
   }
 } catch (e) {}

@@ -12,8 +12,7 @@ export const NETWORKS = {
     sendDial: '*165*1#', // straight to "Send Money" (published by MTN Uganda)
     // The whole send, up to the PIN: Send Money → MoMo user → number → amount. Follows MTN Uganda's menu; check it on
     // a real phone with a small amount after any menu change by MTN.
-    payCode: (number, amount) => `*165*1*1*${number}*${amount}#`,
-    bg: '#ffcc00',
+    payCode: (number, amount) => `*165*1*1*${number}*${amount}#`,    bg: '#ffcc00',
     ink: '#1f1a00',
     soft: '#fff7cc',
     gradient: 'linear-gradient(135deg,#ffd84d 0%,#ffcc00 45%,#e0a800 100%)',
@@ -26,8 +25,7 @@ export const NETWORKS = {
     dial: '*185#',
     sendDial: '*185*1#', // straight to "Send Money" (published by Airtel Uganda)
     // The whole send, up to the PIN: Send Money → Airtel Money user → number → amount (Airtel Uganda's menu)
-    payCode: (number, amount) => `*185*1*1*${number}*${amount}#`,
-    bg: '#e40000',
+    payCode: (number, amount) => `*185*1*1*${number}*${amount}#`,    bg: '#e40000',
     ink: '#ffffff',
     soft: '#fde8e8',
     gradient: 'linear-gradient(135deg,#ff4d4d 0%,#e40000 50%,#9e0000 100%)',
@@ -48,11 +46,8 @@ export const dialCodeOf = (account) => account?.dialCode || NETWORKS[account?.ne
 // The code that opens the network's Send Money menu. A landlord's own special code (not the plain menu) is kept.
 // The receiving number and the amount are NOT put into the code: the networks publish no code that takes them, so the
 // tenant types them in the menu (they are shown on screen, with Copy buttons). The PIN is only ever typed in the menu.
-export const sendCodeOf = (account) => {
-  const n = NETWORKS[account?.network]
-  const own = account?.dialCode?.trim()
-  return own && own !== n?.dial ? own : n?.sendDial || n?.dial || ''
-}
+// Always the Send Money shortcut: MTN *165*1#, Airtel *185*1#
+export const sendCodeOf = (account) => NETWORKS[account?.network]?.sendDial || ''
 // The code that dials the whole payment, up to the PIN: the landlord's number (0772123456) and the amount are filled
 // in. A landlord's own special code (e.g. a merchant code) is used as it is.
 export function payCodeOf(account, amount) {
@@ -73,17 +68,20 @@ export const dialHref = (code) => `tel:${encodeURIComponent(code)}`
 
 // The steps followed on the phone. `payee`: whose number it is ("the landlord's", "Renta UG's").
 // No reason / reference code: payments are matched by the names registered on the line used.
+// Follows the networks' published Send Money procedures, starting from the Send Money shortcut:
+//   MTN    *165*1#  → Mobile User → number → amount → review → PIN
+//   Airtel *185*1#  → number → amount → review → PIN
+// Menu numbers can change, so the steps name the options by their wording.
 export function sendSteps(account, { amount, payee = "the landlord's" }) {
   const n = NETWORKS[account.network]
-  const dial = sendCodeOf(account)
-  const inSend = dial === n.sendDial
+  const name = account.accountName?.trim().toUpperCase()
   return [
-    dial ? `Dial ${dial} on your ${n.short} line.` : `Open the ${n.label} menu on your ${n.short} line.`,
-    inSend ? `Choose "${n.menu[1]}".` : `Choose "${n.menu[0]}", then "${n.menu[1]}".`,
+    `Dial ${n.sendDial} on your ${n.short} line.`,
+    ...(account.network === 'mtn' ? [`Choose "Mobile User".`] : []),
     `Enter ${payee} number: ${prettyPhone(account.phone)}.`,
-    `Check that the name shown is ${account.accountName.toUpperCase()}.`,
     `Enter the amount: ${formatUGX(amount)}.`,
-    'Enter your mobile money PIN to send.',
+    name ? `Check the details: the name shown must be ${name}.` : 'Check the details shown.',
+    `Enter your ${n.label} PIN to send. You get an SMS when it has gone.`,
     'Come back here and continue.',
   ]
 }

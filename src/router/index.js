@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth'
 import AppShell from '@/layouts/AppShell.vue'
 import { isInstalledApp } from '@/lib/runtime'
 import { updateThemeForPath } from '@/lib/theme'
+import { innerScroller } from '@/lib/pageScroll'
 import { watchBack } from '@/composables/useFilter'
 
 // Settings: same screens for landlords and tenants; each option is its own page.
@@ -38,9 +39,9 @@ const routes = [
 
   // Landlords and tenants sign in here; the app sends each to their own area.
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { guest: true } },
+  // New account: email, then a password (typed twice). No emailed code: straight to the dashboard and its tour
   { path: '/signup', name: 'signup', component: () => import('@/views/SignupView.vue'), meta: { guest: true } },
-  // New account: type the 6-character code from the email, then go straight to the dashboard
-  { path: '/verify-email', name: 'verify-email', component: () => import('@/views/VerifyEmailView.vue'), meta: { guest: true } },
+  { path: '/verify-email', redirect: '/signup' }, // old links
 
   // Forgot password: enter the email → the app emails a link → choose a new password → back to sign in
   { path: '/forgot-password', name: 'forgot-password', component: () => import('@/views/ForgotPasswordView.vue'), meta: { guest: true } },
@@ -48,6 +49,10 @@ const routes = [
 
   // The one-time link a landlord sends on WhatsApp → the landing site. After it, signing in on Android needs the app.
   { path: '/i/:token', name: 'invite-link', component: () => import('@/views/InviteLinkView.vue'), meta: { public: true } },
+  // The QR code on a house / room (database/70): a welcome to that room, then "Log in". /r: scan or type a code
+  { path: '/r/:code?', name: 'room', component: () => import('@/views/RoomWelcomeView.vue'), meta: { public: true } },
+  // "Log in" from a room: email → password (has an account) or a new password (new), then into the room
+  { path: '/r/:code/join', name: 'room-join', component: () => import('@/views/RoomJoinView.vue'), meta: { public: true } },
   // Android: install the app, then open it (everyone else goes straight to sign-in)
   { path: '/join', redirect: '/' }, // old links: no phone has to install the app any more
 
@@ -119,6 +124,8 @@ const routes = [
       { path: '/admin2026/tenants', name: 'super-tenants', component: () => import('@/views/super/TenantsView.vue') },
       { path: '/admin2026/tenants/:id', name: 'super-tenant', component: () => import('@/views/super/TenantDetailView.vue'), props: true },
       { path: '/admin2026/properties', name: 'super-properties', component: () => import('@/views/super/PropertiesView.vue') },
+      { path: '/admin2026/room-codes', name: 'super-room-codes', component: () => import('@/views/super/RoomCodesView.vue') },
+      { path: '/admin2026/room-codes/sticker/:code', name: 'super-sticker', component: () => import('@/views/super/StickerSetupView.vue'), props: true },
       { path: '/admin2026/transactions', name: 'super-transactions', component: () => import('@/views/super/TransactionsView.vue') },
       { path: '/admin2026/reports', name: 'super-reports', component: () => import('@/views/super/ReportsView.vue') },
       { path: '/admin2026/subscriptions', name: 'super-subscriptions', component: () => import('@/views/super/SubscriptionsView.vue') },
@@ -142,7 +149,32 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior: () => ({ top: 0 }),
+  // A link to "#some-section" opens the page right at that section (below the sticky top bar).
+  // The section can take a few frames to render, so wait for it briefly; otherwise start at the top.
+  // Phones inside the app scroll <body>, not the page (lib/pageScroll.js): that is moved here, by hand.
+  scrollBehavior: (to) => {
+    const inner = innerScroller()
+    if (!to.hash) {
+      if (inner) inner.scrollTop = 0
+      return { top: 0 }
+    }
+    return new Promise((resolve) => {
+      let tries = 0
+      const find = () => {
+        const el = document.getElementById(decodeURIComponent(to.hash.slice(1)))
+        const body = innerScroller()
+        if (el && body) {
+          body.scrollTop += el.getBoundingClientRect().top - 84
+          resolve(false)
+        } else if (el) resolve({ el, top: 84 })
+        else if (tries++ > 60) {
+          if (body) body.scrollTop = 0
+          resolve({ top: 0 })
+        } else requestAnimationFrame(find)
+      }
+      find()
+    })
+  },
 })
 
 router.beforeEach(async (to) => {

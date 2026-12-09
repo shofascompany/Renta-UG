@@ -1,4 +1,4 @@
-// Sends email (the sign-up verification code). Two ways, whichever is set up:
+// Sends email (setup codes, password reset links, the owner's confirmation codes). Two ways, whichever is set up:
 //   1. Gmail / any SMTP:  SMTP_USER + SMTP_PASS   (for Gmail, SMTP_PASS is an "App password")
 //                          optional: SMTP_HOST (default smtp.gmail.com), SMTP_PORT (default 465), MAIL_FROM
 //   2. Resend (resend.com): RESEND_API_KEY + MAIL_FROM  (MAIL_FROM must be on a domain you verified there)

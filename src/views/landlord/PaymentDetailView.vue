@@ -11,6 +11,7 @@ import { askConfirm } from '@/composables/useConfirm'
 import { paymentOf, cashRecordOf } from '@/utils/paymentGroups'
 import { formatUGX, formatDate, formatPeriod, dayOf } from '@/utils/format'
 import { addDays, daysBetween, durationText, isoDay, RENT_MONTH_DAYS } from '@/utils/rentCycle'
+import { scrollPageTo } from '@/lib/pageScroll'
 import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
@@ -37,7 +38,7 @@ const tenantLink = computed(() => {
 })
 const plan = computed(() => (charge.value ? instalmentsFor(charge.value.id) : null))
 const onlyMonth = computed(() => route.query.only === 'month')
-const periodOf = (paymentId) => rental.payments.find((p) => p.id === paymentId)?.period ?? ''
+const periodOf = (paymentId) => rental.paymentById(paymentId)?.period ?? ''
 // The rental time each receipt bought, worked back from the day the rent ends now
 const windows = computed(() => (charge.value ? windowsFor(charge.value.tenantId) : new Map()))
 
@@ -116,7 +117,7 @@ async function reverse(p) {
   if (!ok || !result) return
   const end = result.paid_to ? ` ${firstName.value}'s rental time now runs to ${formatDate(result.paid_to)}.` : result.days_back ? ` ${firstName.value} has no paid rental time now.` : ''
   done.value = `${formatUGX(result.reversed)} was taken off ${(result.months ?? []).map(formatPeriod).join(', ')}.${end} ${firstName.value} has been notified.`
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  scrollPageTo({ top: 0, behavior: 'smooth' })
 }
 
 function back() {

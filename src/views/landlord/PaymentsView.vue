@@ -17,6 +17,7 @@ import DropMenu from '@/components/admin/DropMenu.vue'
 import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
 import PayAccountsModal from '@/components/PayAccountsModal.vue'
 import CashReviewList from '@/components/CashReviewList.vue'
+import PaymentIssuesPanel from '@/components/PaymentIssuesPanel.vue'
 
 // Payments: this month at a glance and everything ever earned, cash waiting for confirmation, then every tenant's rent
 // month. Sorted by the date of payment (newest first); the three-dot menu sorts by name or splits them into months.
@@ -117,7 +118,7 @@ const dayTitle = (d) => {
 }
 // Every payment towards the rent months shown, whole (utils/paymentGroups.js). Money paid before receipts existed:
 // that month on its own.
-const periodOfCharge = (id) => rental.payments.find((p) => p.id === id)?.period ?? ''
+const periodOfCharge = (id) => rental.paymentById(id)?.period ?? ''
 // Months of the chosen month + status, before the search (the search then looks at each WHOLE payment)
 const unsearched = computed(() => rental.payments.filter((p) => (!month.value || p.period === month.value) && (status.value === 'all' || p.status === status.value)))
 const payItems = computed(() => {
@@ -133,7 +134,7 @@ const allPayItems = computed(() => {
   for (const r of rental.payment_receipts) if (shown.has(r.paymentId) && !firsts.has(paymentKey(r))) firsts.set(paymentKey(r), r)
   const items = [...firsts.values()].map((r) => {
     const g = paymentOf(rental.payment_receipts, r.id, periodOfCharge)
-    const first = rental.payments.find((p) => p.id === g.receipts[0].paymentId)
+    const first = rental.paymentById(g.receipts[0].paymentId)
     return {
       kind: 'pay', id: `pay-${g.key}`, tenantId: g.tenantId, propertyId: first?.propertyId, total: g.total, at: g.at, method: g.method, reference: g.reference,
       periods: g.receipts.map((x) => periodOfCharge(x.paymentId)).filter(Boolean).sort(),
@@ -167,6 +168,9 @@ const paymentsIn = computed(() => new Set(rental.payment_receipts.map(paymentKey
 const firstIn = computed(() => a.revenue.value.map((r) => r.at).filter(Boolean).sort((x, y) => Date.parse(x) - Date.parse(y))[0] ?? null)
 
 const thisMonth = new Date().toLocaleDateString('en-CA').slice(0, 7)
+// The stat cards write "UGX" apart from the number, so phones can show it smaller and keep the number big
+const NUMBER = new Intl.NumberFormat('en-UG', { maximumFractionDigits: 0 })
+const amount = (n) => NUMBER.format(n ?? 0)
 
 // ── Cash (confirmed before it counts) ──
 const cashFor = ref(null)
@@ -204,25 +208,35 @@ function exportCSV() {
     <section class="page-hero rise px-5 py-6 sm:px-8 sm:py-7">
       <p class="text-xs font-semibold tracking-[0.14em] text-white/70 uppercase">Payments · {{ longMonth(thisMonth) }}</p>
 
-      <!-- The three numbers that matter: this month, everything earned, what empty rooms cost -->
-      <div class="mt-4 grid gap-2.5 sm:grid-cols-3" data-stats>
+      <!-- The three numbers that matter: this month, everything earned, what empty rooms cost.
+           Phones: total income on top (full width), the other two side by side under it. The amounts are sized to
+           their card, so they are never cut off on any phone. Computers: three cards side by side. -->
+      <div class="stats mt-4 grid gap-2.5 sm:grid-cols-3" data-stats>
         <div class="stat stat-month">
           <span class="stat-ico"><CalendarDays class="size-[1.1rem]" /></span>
-          <span class="stat-label">Collected this month</span>
-          <span class="stat-value">{{ formatUGX(a.thisMonth.value.collected) }}</span>
-          <span class="stat-sub">of {{ formatUGX(a.thisMonth.value.billed) }} billed</span>
+          <span class="stat-body">
+            <span class="stat-label">Collected this month</span>
+            <span class="stat-value"><span class="stat-cur">UGX</span>{{ amount(a.thisMonth.value.collected) }}</span>
+            <span class="stat-sub">of {{ formatUGX(a.thisMonth.value.billed) }} billed</span>
+          </span>
         </div>
         <RouterLink to="/landlord/revenue" class="stat stat-earned" data-total-earned>
           <span class="stat-ico"><Wallet class="size-[1.1rem]" /></span>
-          <span class="stat-label">Total income · all time</span>
-          <span class="stat-value">{{ formatUGX(a.totalRevenue.value) }}</span>
-          <span class="stat-sub">{{ paymentsIn }} payment{{ paymentsIn === 1 ? '' : 's' }}{{ firstIn ? ` since ${formatDate(firstIn)}` : '' }}</span>
+          <span class="stat-body">
+            <span class="stat-label">Total income · all time</span>
+            <span class="stat-value"><span class="stat-cur">UGX</span>{{ amount(a.totalRevenue.value) }}</span>
+            <span class="stat-sub">{{ paymentsIn }} payment{{ paymentsIn === 1 ? '' : 's' }}{{ firstIn ? ` since ${formatDate(firstIn)}` : '' }}</span>
+          </span>
+          <ChevronRight class="stat-go" aria-hidden="true" />
         </RouterLink>
         <RouterLink :to="{ path: '/landlord/properties', query: { show: 'vacant' } }" class="stat" :class="vacantLoss ? 'stat-lost' : 'stat-full'" data-tour="vacancy-loss" data-lost>
           <span class="stat-ico"><component :is="vacantLoss ? TrendingDown : CircleCheck" class="size-[1.1rem]" /></span>
-          <span class="stat-label">Lost to empty rooms</span>
-          <span class="stat-value">{{ vacantLoss ? formatUGX(vacantLoss) : 'Nothing' }}</span>
-          <span class="stat-sub">{{ vacantRooms.length ? `${vacantRooms.length} empty room${vacantRooms.length === 1 ? '' : 's'} · every month` : 'Every room has a tenant' }}</span>
+          <span class="stat-body">
+            <span class="stat-label">Lost to empty rooms</span>
+            <span class="stat-value"><template v-if="vacantLoss"><span class="stat-cur">UGX</span>{{ amount(vacantLoss) }}</template><template v-else>Nothing</template></span>
+            <span class="stat-sub">{{ vacantRooms.length ? `${vacantRooms.length} empty room${vacantRooms.length === 1 ? '' : 's'} · every month` : 'Every room has a tenant' }}</span>
+          </span>
+          <ChevronRight class="stat-go" aria-hidden="true" />
         </RouterLink>
       </div>
 
@@ -257,6 +271,9 @@ function exportCSV() {
       <p class="flex-1 text-sm text-emerald-800">{{ flash }}</p>
       <button class="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100" aria-label="Dismiss" @click="flash = ''"><X class="size-4" /></button>
     </div>
+
+    <!-- Payment problems reported by tenants (only when there are some) -->
+    <PaymentIssuesPanel />
 
     <!-- Cash waiting for confirmation (only when there is some) -->
     <section v-if="pendingCash.length" class="rise" style="--d: 60ms" data-tour="to-confirm">
@@ -501,6 +518,34 @@ a.stat:hover { background: rgb(255 255 255 / 0.15); }
 .stat-lost { background: linear-gradient(135deg, rgb(248 113 113 / 0.28), rgb(251 146 60 / 0.18)); box-shadow: inset 0 0 0 1px rgb(254 202 202 / 0.4); }
 .stat-lost .stat-ico { color: #7f1d1d; background: linear-gradient(140deg, #fecaca, #f87171); }
 .stat-full .stat-ico { color: #064e3b; background: #a7f3d0; }
+.stat-body { display: flex; min-width: 0; flex-direction: column; }
+/* "UGX" before the number: on computers the same size as the number (it reads "UGX 45,600,000") */
+.stat-cur { margin-right: 0.28em; }
+/* Phones only (shown below): an arrow on the two cards that open a page */
+.stat-go { display: none; width: 1rem; height: 1rem; color: rgb(255 255 255 / 0.7); }
+
+/* Phones (any width): "Total income" across the top, the other two side by side under it.
+   Nothing is cut off: labels and the line under each amount wrap, "UGX" is small, and each amount's size
+   follows its card's width (cqi), so even a 9-figure total fits on a 320px phone. */
+@media (max-width: 639.98px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .stat { container-type: inline-size; padding: 0.8rem 0.8rem 0.85rem; border-radius: 1.05rem; }
+  .stat-ico { width: 2.05rem; height: 2.05rem; margin-bottom: 0.6rem; border-radius: 0.65rem; }
+  .stat-label { font-size: 0.6rem; line-height: 1.3; letter-spacing: 0.08em; }
+  .stat-value { margin-top: 0.3rem; line-height: 1.1; font-size: 1rem; font-size: clamp(0.72rem, 12.5cqi, 1.3rem); }
+  .stat-cur { margin-right: 0.2em; font-size: 0.6em; font-weight: 700; opacity: 0.8; }
+  .stat-sub { margin-top: 0.3rem; white-space: normal; font-size: 0.68rem; line-height: 1.35; }
+  .stat-go { display: block; position: absolute; top: 1.3rem; right: 0.8rem; }
+
+  /* Total income: first, the whole width, icon on the left, a bigger amount, the arrow centred on the right */
+  .stat-earned { order: -1; grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 0.9rem; padding: 0.95rem 1rem; }
+  .stat-earned .stat-ico { width: 2.75rem; height: 2.75rem; flex-shrink: 0; margin-bottom: 0; border-radius: 0.85rem; }
+  .stat-earned .stat-body { flex: 1; padding-right: 1.4rem; }
+  .stat-earned .stat-label { font-size: 0.66rem; }
+  .stat-earned .stat-value { font-size: 1.5rem; font-size: clamp(1.25rem, 8.5cqi, 1.85rem); }
+  .stat-earned .stat-sub { font-size: 0.72rem; }
+  .stat-earned .stat-go { top: 50%; transform: translateY(-50%); }
+}
 html.dark .stat { background: #000000; }
 html.dark .stat-earned { box-shadow: inset 0 0 0 1px rgb(252 211 77 / 0.45); }
 html.dark .stat-lost { box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.45); }

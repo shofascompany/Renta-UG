@@ -1,6 +1,6 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { CheckCircle2, Trash2, Pencil, Plus, Smartphone } from '@lucide/vue'
+import { CheckCircle2, Trash2, Pencil, Plus, Smartphone, Landmark } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { NETWORKS, NETWORK_IDS, prettyPhone, validUgPhone, sendSteps } from '@/lib/networks'
 import BaseModal from './BaseModal.vue'
@@ -60,6 +60,52 @@ async function remove(a) {
     action: () => rental.deletePayAccount(a.id),
   })
 }
+// ── Bank accounts: optional, up to two ('bank' is always the first, 'bank2' the second; database/69) ──
+const banks = computed(() => rental.bankAccountsOf())
+// The rows shown: each saved account, then one empty slot while fewer than two are added
+const bankRows = computed(() => {
+  const rows = banks.value.map((b, i) => ({ slot: i ? 'bank2' : 'bank', account: b }))
+  if (rows.length < 2) rows.push({ slot: rows.length ? 'bank2' : 'bank', account: null })
+  return rows
+})
+const bankForm = reactive({ bankName: '', accountName: '', number: '' })
+function startBank(slot, account) {
+  editing.value = slot
+  error.value = ''
+  Object.assign(bankForm, { bankName: account?.bankName ?? '', accountName: account?.accountName ?? '', number: account?.phone ?? '' })
+}
+async function saveBank() {
+  const slot = editing.value
+  error.value = ''
+  const number = bankForm.number.replace(/\s+/g, '')
+  if (bankForm.bankName.trim().length < 2) return (error.value = 'Enter the name of the bank.')
+  if (bankForm.accountName.trim().length < 3) return (error.value = 'Enter the name on the account.')
+  if (!/^[0-9A-Za-z-]{5,34}$/.test(number)) return (error.value = 'Enter the account number (5 to 34 digits or letters).')
+  busy.value = true
+  try {
+    await rental.savePayAccount({ network: slot, phone: number, accountName: bankForm.accountName, bankName: bankForm.bankName })
+    saved.value = 'Bank account saved.'
+    editing.value = null
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function removeBank(account) {
+  const last = banks.value.length === 1
+  await askConfirm({
+    title: 'Remove this bank account?',
+    text: last ? 'Tenants will no longer be able to pay by bank.' : 'Tenants will still see your other bank account.',
+    note: `${account.bankName} · ${account.phone}`,
+    confirm: 'Remove',
+    cancel: 'Keep it',
+    working: 'Removing…',
+    icon: Trash2,
+    action: () => rental.deletePayAccount(account.id),
+  })
+}
+
 const preview = computed(() =>
   editing.value && form.phone && form.accountName
     ? sendSteps({ network: editing.value, phone: form.phone, accountName: form.accountName, dialCode: form.dialCode }, { amount: 300000, code: 'JOHN427' })
@@ -68,8 +114,8 @@ const preview = computed(() =>
 </script>
 
 <template>
-  <BaseModal v-model="open" center width="max-w-md" title="Mobile money numbers">
-    <p class="text-sm text-slate-500">Tenants send rent straight to these numbers. Renta shows them the steps for their network, and you confirm each payment.</p>
+  <BaseModal v-model="open" center width="max-w-md" title="Where tenants pay you">
+    <p class="text-sm text-slate-500">Tenants send rent straight to these mobile money numbers or your bank account. Renta shows them the steps, and you confirm each payment.</p>
     <p v-if="saved" class="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 class="size-4" /> {{ saved }}</p>
 
     <ul class="mt-4 space-y-2.5">
@@ -125,6 +171,44 @@ const preview = computed(() =>
         </form>
       </li>
     </ul>
+
+    <!-- Bank accounts (optional, up to two): tenants pay into one and send you the receipt, you confirm it -->
+    <div v-for="(r, i) in bankRows" :key="r.slot" class="mt-2.5 overflow-hidden rounded-2xl ring-1" :class="editing === r.slot ? 'ring-2 ring-brand-500' : 'ring-slate-200'">
+      <div class="flex items-center gap-3 p-3">
+        <span class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><Landmark class="size-5" /></span>
+        <div class="min-w-0 flex-1">
+          <p class="font-semibold text-slate-900">{{ i ? 'Second bank account' : 'Bank account' }}</p>
+          <p v-if="r.account" class="truncate text-xs text-slate-500">{{ r.account.bankName }} · {{ r.account.phone }} · {{ r.account.accountName }}</p>
+          <p v-else class="text-xs text-slate-400">{{ i ? 'Optional' : 'Not added' }}</p>
+        </div>
+        <template v-if="editing !== r.slot">
+          <button v-if="r.account" type="button" class="icon-btn" aria-label="Remove" @click="removeBank(r.account)"><Trash2 class="size-4" /></button>
+          <button type="button" class="icon-btn text-brand-700" :aria-label="r.account ? 'Edit' : 'Add'" @click="startBank(r.slot, r.account)">
+            <Pencil v-if="r.account" class="size-4" /><Plus v-else class="size-4.5" />
+          </button>
+        </template>
+      </div>
+      <form v-if="editing === r.slot" class="space-y-3 border-t border-slate-100 bg-slate-50/60 p-3" @submit.prevent="saveBank">
+        <div>
+          <label class="label" for="pa-bank-name">Bank</label>
+          <input id="pa-bank-name" v-model="bankForm.bankName" class="input" placeholder="e.g. Stanbic Bank" required />
+        </div>
+        <div>
+          <label class="label" for="pa-bank-holder">Account name</label>
+          <input id="pa-bank-holder" v-model="bankForm.accountName" class="input uppercase" placeholder="e.g. JOHN MUKASA" required />
+        </div>
+        <div>
+          <label class="label" for="pa-bank-no">Account number</label>
+          <input id="pa-bank-no" v-model="bankForm.number" class="input font-mono" inputmode="numeric" placeholder="e.g. 9030012345678" data-cap="off" required />
+          <p class="mt-1 text-xs text-slate-500">Tenants pay into this account, then send you the photo of their receipt on WhatsApp.</p>
+        </div>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" class="btn-secondary h-10" @click="editing = null; error = ''">Cancel</button>
+          <button type="submit" class="btn-primary h-10" :data-busy="busy" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
+        </div>
+      </form>
+    </div>
   </BaseModal>
 </template>
 

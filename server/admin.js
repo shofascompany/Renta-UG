@@ -3,6 +3,7 @@
 // `db` is a Supabase client created with the SERVICE ROLE key: never use this in the browser.
 import { randomBytes } from 'node:crypto'
 import { phoneKey } from '../src/lib/phone.js'
+import { strongPassword, PASSWORD_MESSAGE } from './password.js'
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -209,9 +210,7 @@ export async function completeTenantAccount(db, user, profile, body) {
   const password = String(body?.password ?? '')
   if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) throw new HttpError(400, 'Enter a valid email address.')
   if (isPlaceholderEmail(email)) throw new HttpError(400, 'Enter your own email address.')
-  if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-    throw new HttpError(400, 'Your password needs at least 8 characters, with letters and numbers.')
-  }
+  if (!strongPassword(password, email)) throw new HttpError(400, PASSWORD_MESSAGE)
 
   const { data: taken, error: tErr } = await db.from('profiles').select('id').ilike('email', email).neq('id', user.id).limit(1)
   check(tErr)

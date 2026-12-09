@@ -87,6 +87,18 @@ const UPDATE = [
   '62_tenant_payment_details.sql',
   '63_reverse_payment.sql',
   '64_remove_app_access.sql',
+  '65_refs_issues_agreements_photos_sms.sql',
+  '66_cancel_payment_request.sql',
+  '67_notification_timing.sql',
+  '68_bank_preferred_30day.sql',
+  '69_second_bank.sql',
+  '70_room_codes.sql',
+  '71_room_stickers.sql',
+  '72_stickers_fresh_start.sql',
+  '73_sticker_download_and_move.sql',
+  '74_sticker_unassign.sql',
+  '75_google_sign_in.sql',
+  '76_sticker_remove_reason.sql',
 ]
 const updateHeader = `-- ============================================================================
 -- Renta UG · update an EXISTING database (GENERATED, do not edit, run \`npm run db:bundle\`)

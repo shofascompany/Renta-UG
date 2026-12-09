@@ -6,8 +6,9 @@ import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
 import PayStatus from '@/components/PayStatus.vue'
 import {
   ArrowLeft, Phone, Mail, UserX, Smartphone, CheckCircle2, KeyRound, Banknote,
-  LogOut, Trash2, UserCog, ArrowDownLeft, Clock, AlertCircle, Pencil, ChevronRight, UserRoundPlus,
+  LogOut, Trash2, UserCog, ArrowDownLeft, Clock, AlertCircle, Pencil, ChevronRight, UserRoundPlus, QrCode,
 } from '@lucide/vue'
+import { formatRoomCode } from '@/lib/roomCode'
 import BaseModal from '@/components/BaseModal.vue'
 import AppInvite from '@/components/AppInvite.vue'
 import EndTenancyModal from '@/components/EndTenancyModal.vue'
@@ -168,7 +169,7 @@ function onTenantSaved(t) {
         </template>
       </AdminHeader>
 
-      <div class="mt-6 grid gap-6 lg:grid-cols-5">
+      <div class="grid gap-6 lg:grid-cols-5">
         <!-- Tenant -->
         <section class="rise lg:col-span-2" style="--d: 60ms">
           <h2 class="section-title">Tenant</h2>
@@ -231,6 +232,33 @@ function onTenantSaved(t) {
             <p class="mt-3 font-semibold text-slate-900">This house is vacant</p>
             <p class="mt-1 text-sm text-slate-500">Add a tenant to start collecting rent.</p>
             <button type="button" class="add-pill mt-4" @click="openPick"><UserRoundPlus class="size-[1.2rem]" stroke-width="2.25" /> Add a tenant</button>
+          </div>
+
+          <!-- The QR sticker on this place (given by Renta UG): what a new tenant sees after scanning it -->
+          <div v-if="property.roomCode" class="sheet mt-4 overflow-hidden">
+            <div class="tile-glow flex items-center gap-3.5 px-5 py-4">
+              <span class="icon-disc disc-solid size-11 shrink-0 rounded-2xl"><QrCode class="size-5" /></span>
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold text-slate-900">QR sticker</p>
+                <p class="text-xs text-slate-500">A new tenant scans it, signs up and joins this {{ parent ? 'room' : 'house' }}.</p>
+              </div>
+              <span class="sticker-state shrink-0" :class="!tenant ? 'is-free' : tenant.userId ? 'is-locked' : 'is-reserved'">
+                {{ !tenant ? 'Works now' : tenant.userId ? 'Locked' : 'Reserved' }}
+              </span>
+            </div>
+            <p class="border-t border-slate-100 px-5 pt-3 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">What a tenant sees after scanning</p>
+            <dl class="divide-y divide-slate-100 text-sm">
+              <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Name</dt><dd class="text-right font-medium text-slate-900">{{ rental.placeName(property.id) }}</dd></div>
+              <div v-if="property.location" class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Location</dt><dd class="text-right font-medium text-slate-900">{{ property.location }}</dd></div>
+              <div class="flex justify-between gap-3 px-5 py-2.5"><dt class="text-slate-500">Rent</dt><dd class="text-right font-medium text-slate-900">{{ formatUGX(property.rent) }} a month</dd></div>
+              <div class="flex justify-between gap-3 px-5 py-2.5">
+                <dt class="text-slate-500">Room code</dt>
+                <dd class="text-right"><p class="font-mono font-semibold tracking-wider text-slate-900 tabular-nums">{{ formatRoomCode(property.roomCode) }}</p><p class="text-[11px] text-slate-400">For a tenant who can't scan</p></dd>
+              </div>
+            </dl>
+            <div class="border-t border-slate-100 p-3">
+              <button type="button" class="btn-secondary h-11 w-full" @click="openEdit"><Pencil class="size-4" /> Change these details</button>
+            </div>
           </div>
 
           <button type="button" class="danger-link mt-3" @click="removeProperty">
@@ -382,4 +410,8 @@ function onTenantSaved(t) {
   font-size: 0.75rem;
   font-weight: 600;
 }
+.sticker-state { border-radius: 999px; padding: 0.25rem 0.65rem; font-size: 0.72rem; font-weight: 600; }
+.sticker-state.is-free { background: var(--color-emerald-50); color: var(--color-emerald-700); }
+.sticker-state.is-reserved { background: var(--color-sky-50); color: var(--color-sky-800); }
+.sticker-state.is-locked { background: var(--color-amber-50); color: var(--color-amber-800); }
 </style>

@@ -106,7 +106,7 @@ test('a changed, guessed or damaged link is refused', async () => {
   assert.equal(await open(db, token), 'ok') // and none of that used it up
 })
 
-const register = (db) => completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'Sarah@Gmail.com', password: 'secret123' })
+const register = (db) => completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'Sarah@Gmail.com', password: 'secret#123' })
 
 test('registering records the tenant as using the app', async () => {
   const db = fakeDb()
@@ -132,8 +132,10 @@ test('a refused email does not stop the tenant being recorded', async () => {
 
 test('bad details record nothing', async () => {
   const db = fakeDb()
-  await assert.rejects(completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'x', password: 'secret123' }))
+  await assert.rejects(completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'x', password: 'secret#123' }))
   await assert.rejects(completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'a@b.co', password: 'short' }))
+  // letters and numbers are not enough: a special character is needed too
+  await assert.rejects(completeTenantAccount(db, { id: 'u1' }, db.tables.profiles[0], { email: 'a@b.co', password: 'secret123' }))
   assert.equal(db.tables.tenants[0].managed_by_landlord, true)
 })
 
@@ -159,6 +161,6 @@ test('inbox: only your own message can be deleted', async () => {
   await assert.rejects(deleteInboxItem(db, { id: 'someone-else' }, { id }), /not found/i)
   assert.equal(rows.length, 1)
   await assert.rejects(deleteInboxItem(db, { id: 'me' }, { id: 'x' }), /not found/i)
-  assert.deepEqual(await deleteInboxItem(db, { id: 'me' }, { id }), { ok: true })
+  assert.deepEqual(await deleteInboxItem(db, { id: 'me' }, { id }), { ok: true, deleted: 1 })
   assert.equal(rows.length, 0)
 })

@@ -10,6 +10,20 @@
 [functions]
   directory = "netlify/functions"
 
+# rentaug.store is the official website: every visit to the old Netlify address moves there, same page.
+# Must stay FIRST.
+[[redirects]]
+  from = "https://rentaug.netlify.app/*"
+  to = "https://rentaug.store/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://www.rentaug.store/*"
+  to = "https://rentaug.store/:splat"
+  status = 301
+  force = true
+
 # Landlord's first sign-in runs as a Netlify Function (no Express server needed on the live site).
 # Must come BEFORE the catch-all below.
 [[redirects]]
@@ -22,6 +36,13 @@
 [[redirects]]
   from = "/api/auth/phone-sign-in"
   to = "/.netlify/functions/phone-sign-in"
+  status = 200
+  force = true
+
+# Continue with Google: the Google token is checked on the server (Netlify Function)
+[[redirects]]
+  from = "/api/auth/google/*"
+  to = "/.netlify/functions/google-auth/:splat"
   status = 200
   force = true
 
@@ -45,7 +66,7 @@
   status = 200
   force = true
 
-# Sign up with an emailed verification code (Netlify Function)
+# Sign up: email + password, the account is made at once (Netlify Function)
 [[redirects]]
   from = "/api/signup/*"
   to = "/.netlify/functions/signup/:splat"
@@ -70,6 +91,13 @@
 [[redirects]]
   from = "/api/invite/*"
   to = "/.netlify/functions/invite/:splat"
+  status = 200
+  force = true
+
+# Opens a room's QR code / 8-digit code for someone moving in (Netlify Function)
+[[redirects]]
+  from = "/api/room/*"
+  to = "/.netlify/functions/room/:splat"
   status = 200
   force = true
 
@@ -137,16 +165,18 @@
 # CSP: scripts only from this site (no inline scripts, no eval), data only to this site + Supabase,
 # fonts from Google Fonts, the page can't be framed (clickjacking). 'unsafe-inline' for STYLES only
 # (Vue sets inline styles); inline scripts stay blocked.
+# Continue with Google: only Google's sign-in button (accounts.google.com/gsi/…) may load its script, style, frame and
+# calls. Opener policy "same-origin-allow-popups": Google's sign-in popup can answer this page (plain "same-origin" breaks it).
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; worker-src 'self'; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://accounts.google.com/gsi/; worker-src 'self'; manifest-src 'self'; frame-src https://accounts.google.com/gsi/; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
     Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
-    Cross-Origin-Opener-Policy = "same-origin"
+    Permissions-Policy = "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    Cross-Origin-Opener-Policy = "same-origin-allow-popups"
 
 # The service worker and manifest must never be served from an old cache
 [[headers]]

@@ -1,6 +1,6 @@
 // The link a landlord sends on WhatsApp to a tenant they gave app access. Shared by Express and Netlify Functions.
 //
-//   https://rentaug.netlify.app/i/<random>
+//   https://rentaug.store/i/<random>
 //
 // A normal link that carries NOTHING about the tenant: no number, no name, no code, and it signs nobody in. It only
 // opens the website. The number is written in the message. (The landlord's message now carries the plain site

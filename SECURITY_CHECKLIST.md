@@ -93,11 +93,11 @@ automated tests in the deploy. See "Actions for the owner" at the end for what c
 | 31 | RBAC | ✅ | `superadmin` / `landlord` / `tenant`. |
 | 32 | ABAC | ✅ | Ownership rules (`landlord_id = auth.uid()`, `my_tenant_id()`). |
 | 75 | IAM | ✅ | Database roles `anon` / `authenticated` / `service_role` with explicit grants. |
-| 76 | OAuth 2.0 | ➖ | No social sign-in. |
+| 76 | OAuth 2.0 | ✅ | **New:** Continue with Google (OpenID Connect, scopes openid/email/profile only). The Google ID token is checked on the server (`server/googleAuth.js`, google-auth-library): signature, expiry, issuer, audience = `GOOGLE_CLIENT_ID`, verified email; each token works once; accounts found by Google's `sub`, never by email alone; an existing account is linked only after its password login (no automatic merge); origin check + 20 tries / 10 min per connection. Sessions stay Supabase's. Tested in `tests/googleAuth.test.mjs`. |
 | 77 | JWT rotation | 🟡 | Supabase manages signing keys; rotate in Supabase → Settings → API if leaked. |
-| 111 | Email verification | ✅ | 6-character emailed code before the account exists. |
+| 111 | Email verification | ❌ | Removed on purpose: sign-up is email + password, the account is made at once. Anyone can register an email they don't own, including one a landlord saved for a room (room codes, connection codes). |
 | 112 | Phone number verification | ❌ | Phone numbers are not confirmed by SMS. |
-| 113 | Secure registration | ✅ | Code-verified email, role forced to tenant, password rules on the server. |
+| 113 | Secure registration | 🟡 | Role forced to tenant, password rules and a typo check on the server, at most 150 new accounts an hour. The email is not verified (111). |
 | 114 | Secure login | ✅ | **Fixed:** first sign-in now needs a one-time setup code (was email/phone only). |
 | 115 | Secure logout | ✅ | `supabase.auth.signOut()` clears the session. |
 | 116 | Password reset system | ✅ | Emailed single-use link, 60 min, resend cooldown. |
@@ -148,7 +148,7 @@ automated tests in the deploy. See "Actions for the owner" at the end for what c
 | 83 | CORS | ✅ | Functions send no CORS headers (same-site only); Express limited to `CLIENT_URL`. |
 | 84 | CSRF | ✅ | Auth uses Bearer tokens, not cookies, so CSRF doesn't apply. |
 | 85 | SQL injection | ✅ | Parameterised queries; dynamic SQL only in setup scripts with fixed names (`%I`). |
-| 86 | XSS | ✅ | Escaped output + **new** CSP (`script-src 'self'`). |
+| 86 | XSS | ✅ | Escaped output + CSP (`script-src 'self'` plus Google's sign-in script `https://accounts.google.com/gsi/client` only; frames only from `accounts.google.com/gsi/`). Opener policy `same-origin-allow-popups` so Google's sign-in popup can answer. |
 | 87 | SSRF | ✅ | Server only calls fixed URLs (Supabase, Resend, Africa's Talking). |
 | 151 | Secure HTTP headers | ✅ | **New** in `netlify.toml`: nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy, COOP. |
 | 152 | Content Security Policy | ✅ | **New**, tested locally on /, /login, /signup with no violations. |

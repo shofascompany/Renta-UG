@@ -5,6 +5,7 @@ import { downloadReceipt, shareReceiptImage, canShareReceiptImage } from '@/lib/
 import { isoDay, addDays, daysFor, RENT_MONTH_DAYS } from '@/utils/rentCycle'
 import { cashRecordOf } from '@/utils/paymentGroups'
 import { formatPeriod } from '@/utils/format'
+import { receiptMethod } from '@/lib/payMethods'
 
 // Save a payment receipt as a landscape image (PNG), for landlords and tenants alike.
 //   saveRevenue(r)  one amount received ({ id, paymentId, tenantId, propertyId, period, amount, method, reference, note, at })
@@ -40,10 +41,10 @@ export function useReceiptDownload() {
 
   // All payments towards one rent month, oldest first: amount, running total and the days each one bought
   function instalmentsFor(paymentId) {
-    const charge = rental.payments.find((p) => p.id === paymentId)
+    const charge = rental.paymentById(paymentId)
     if (!charge) return null
-    const list = rental.payment_receipts
-      .filter((r) => r.paymentId === paymentId)
+    const list = (rental.receiptsByPayment.get(paymentId) ?? [])
+      .slice()
       .sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)))
     let total = 0
     let given = 0
@@ -74,13 +75,13 @@ export function useReceiptDownload() {
     const tenant = rental.tenantById(tenantId)
     if (!tenant?.leaseEnd) return out
     const plans = new Map()
-    const periodOf = (r) => rental.payments.find((p) => p.id === r.paymentId)?.period ?? ''
+    const periodOf = (r) => rental.paymentById(r.paymentId)?.period ?? ''
     const daysOf = (r) => {
       if (!plans.has(r.paymentId)) plans.set(r.paymentId, instalmentsFor(r.paymentId))
       return plans.get(r.paymentId)?.rows.find((x) => x.id === r.id)?.days ?? 0
     }
-    const list = rental.payment_receipts
-      .filter((r) => r.tenantId === tenantId)
+    const list = (rental.receiptsByTenant.get(tenantId) ?? [])
+      .slice()
       // One payment covering several months has the same time on each: the earlier rent month comes first
       .sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)) || periodOf(a).localeCompare(periodOf(b)) || String(a.id).localeCompare(String(b.id)))
     let end = String(tenant.leaseEnd).slice(0, 10)
@@ -127,17 +128,23 @@ export function useReceiptDownload() {
     }
   }
 
+  // Debt days the payment paid first (saved when it was confirmed, database/68), from the cash / mobile money / bank
+  // record it came from
+  const debtOf = (cash) => (cash?.debtDays > 0 ? cash.debtDays : 0)
+
   function revenueReceipt(r) {
     const plan = r.paymentId ? instalmentsFor(r.paymentId) : null
+    const saved = rental.receiptIndex.get(r.id)
+    const cash = cashRecordOf({ tenantId: r.tenantId, createdAt: saved?.createdAt }, rental.cash_payments)
     return {
       ...base(r.tenantId, r.propertyId),
+      debtDays: debtOf(cash),
       amount: r.amount,
       method: /cash/i.test(r.method ?? '') ? 'Cash' : r.method || 'Mobile money',
       paidOn: r.at,
       confirmedOn: r.at,
       confirmedBy: 'Landlord',
       months: r.period ? [formatPeriod(r.period)] : [],
-      details: r.reference || r.note,
       // Paid in turns (or not finished yet): list every instalment on the receipt
       window: windowOf(r.tenantId, [r.id]),
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: r.id } : null,
@@ -147,21 +154,21 @@ export function useReceiptDownload() {
   const shareRevenue = (r) => share(r.id, revenueReceipt(r))
 
   function cashReceipt(c) {
-    const parts = rental.payment_receipts.filter(
-      (r) => r.tenantId === c.tenantId && (r.note ?? null) === (c.note ?? null) && isoDay(r.receivedAt) === c.paidOn,
+    const parts = (rental.receiptsByTenant.get(c.tenantId) ?? []).filter(
+      (r) => (r.note ?? null) === (c.note ?? null) && isoDay(r.receivedAt) === c.paidOn,
     )
     const paymentIds = [...new Set(parts.map((r) => r.paymentId))]
-    const periods = paymentIds.map((id) => rental.payments.find((p) => p.id === id)?.period).filter(Boolean)
+    const periods = paymentIds.map((id) => rental.paymentById(id)?.period).filter(Boolean)
     const plan = paymentIds.length === 1 ? instalmentsFor(paymentIds[0]) : null
     return {
       ...base(c.tenantId),
+      debtDays: debtOf(c),
       amount: c.confirmedAmount ?? c.amount,
-      method: c.method === 'mobile_money' ? ({ mtn: 'MTN Mobile Money', airtel: 'Airtel Money' }[c.network] ?? 'Mobile money') : 'Cash',
+      method: receiptMethod(c),
       paidOn: c.paidOn,
       confirmedOn: c.reviewedAt ?? c.paidOn,
       confirmedBy: c.reviewedRole === 'superadmin' ? 'Renta UG' : 'Landlord',
       months: [...new Set(periods)].sort().map(formatPeriod),
-      details: c.note,
       window: windowOf(c.tenantId, parts.map((x) => x.id)),
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: parts[0]?.id } : null,
     }
@@ -173,18 +180,18 @@ export function useReceiptDownload() {
   function paymentReceipt(p) {
     const cash = cashRecordOf(p, rental.cash_payments)
     const first = p.receipts[0]
-    const charge = rental.payments.find((x) => x.id === first?.paymentId)
-    const periods = p.receipts.map((r) => rental.payments.find((x) => x.id === r.paymentId)?.period).filter(Boolean)
+    const charge = first?.paymentId ? rental.paymentById(first.paymentId) : undefined
+    const periods = p.receipts.map((r) => rental.paymentById(r.paymentId)?.period).filter(Boolean)
     const plan = p.receipts.length === 1 && first?.paymentId ? instalmentsFor(first.paymentId) : null
     return {
       ...base(p.tenantId, charge?.propertyId),
+      debtDays: debtOf(cash),
       amount: p.total,
       method: /cash/i.test(p.method ?? '') ? 'Cash' : p.method || 'Mobile money',
       paidOn: p.at,
       confirmedOn: cash?.reviewedAt ?? p.at,
       confirmedBy: cash?.reviewedRole === 'superadmin' ? 'Renta UG' : 'Landlord',
       months: [...new Set(periods)].sort().map(formatPeriod),
-      details: p.reference || p.note,
       window: windowOf(p.tenantId, p.receipts.map((r) => r.id)),
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: first.id } : null,
     }

@@ -1,10 +1,34 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { KeyRound, Eye, EyeOff, CheckCircle2, ShieldCheck } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import { KeyRound, Eye, EyeOff, CheckCircle2, ShieldCheck, Mail } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import SettingsSubpage from '@/components/SettingsSubpage.vue'
+import { PASSWORD_RULES } from '@/lib/password'
 
 const auth = useAuthStore()
+
+// An account made with Continue with Google has no password yet ("current password" can't be typed): we email a
+// link to create one instead (the same link as "Forgot password", so the email has to be theirs).
+const noPassword = ref(false)
+onMounted(async () => {
+  const methods = await auth.signInMethods()
+  noPassword.value = methods?.password === false
+})
+const linkBusy = ref(false)
+const linkSent = ref(false)
+const linkError = ref('')
+async function emailLink() {
+  linkBusy.value = true
+  linkError.value = ''
+  try {
+    await auth.requestPasswordReset(auth.user.email)
+    linkSent.value = true
+  } catch (e) {
+    linkError.value = e.message
+  } finally {
+    linkBusy.value = false
+  }
+}
 
 const current = ref('')
 const next = ref('')
@@ -15,8 +39,7 @@ const error = ref('')
 const done = ref(false)
 
 const rules = computed(() => [
-  { ok: next.value.length >= 8, label: 'At least 8 characters' },
-  { ok: /[A-Za-z]/.test(next.value) && /\d/.test(next.value), label: 'Contains letters and numbers' },
+  ...PASSWORD_RULES.map((r) => ({ ok: r.test(next.value), label: r.label })),
   { ok: Boolean(next.value) && next.value !== current.value, label: 'Different from your current password' },
 ])
 const mismatch = computed(() => confirm.value && next.value !== confirm.value)
@@ -57,6 +80,28 @@ async function save() {
         <p class="mt-0.5 text-amber-900/80">
           This is the permanent Renta UG landlord account. Its password is fixed, so it can't be changed here, by "Forgot password" or by an admin. Keep it private.
         </p>
+      </div>
+    </div>
+
+    <!-- Made with Google: no password yet -->
+    <div v-else-if="noPassword" class="card space-y-4 p-6">
+      <div class="flex items-start gap-4">
+        <Mail class="mt-0.5 size-5 shrink-0 text-brand-600" />
+        <div class="flex-1 text-sm">
+          <p class="font-semibold text-slate-900">You log in with Google</p>
+          <p class="mt-0.5 text-slate-600">
+            Your account has no password yet. To also log in with your email and a password, we'll email you a link to create one.
+          </p>
+        </div>
+      </div>
+      <p v-if="linkSent" class="flex items-center gap-2 text-sm text-emerald-700">
+        <CheckCircle2 class="size-4 shrink-0" /> Check your inbox at {{ auth.user?.email }}. The link works for 1 hour.
+      </p>
+      <p v-if="linkError" class="form-error" role="alert">{{ linkError }}</p>
+      <div class="flex justify-end">
+        <button type="button" class="btn-primary" :disabled="linkBusy || linkSent" :data-busy="linkBusy" @click="emailLink">
+          {{ linkBusy ? 'Sending…' : linkSent ? 'Link sent' : 'Email me a link' }}
+        </button>
       </div>
     </div>
 
@@ -102,7 +147,7 @@ async function save() {
       </div>
     </form>
 
-    <p v-if="!auth.isPermanent" class="px-1 text-xs text-slate-400">
+    <p v-if="!auth.isPermanent && !noPassword" class="px-1 text-xs text-slate-400">
       Forgot your current password? Sign out, then use <strong>Forgot password</strong> on the sign-in page.
     </p>
   </SettingsSubpage>

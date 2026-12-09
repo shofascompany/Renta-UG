@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   CheckCircle2, Receipt, Wallet, X, Zap, ArrowDownLeft, Clock, AlertCircle, Smartphone, Banknote, Copy, Check, CalendarDays,
-  Download, Loader2, PiggyBank, MessageCircle, Trash2,
+  Download, Loader2, PiggyBank, MessageCircle, Trash2, Flag, Landmark,
 } from '@lucide/vue'
+import ReportIssueModal from '@/components/ReportIssueModal.vue'
+import RotatingText from '@/components/RotatingText.vue'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { usePressMenu } from '@/composables/usePressMenu'
 import { askConfirm } from '@/composables/useConfirm'
@@ -15,6 +17,8 @@ import ListRow from '@/components/admin/ListRow.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import { useRouter } from 'vue-router'
 import { payRoute } from '@/lib/payRoute'
+import { methodText } from '@/lib/payMethods'
+import { holdPage } from '@/lib/pageScroll'
 
 const { rental, id, tenant, property, payments, dues, balance, firstRent, firstMonths, firstSince, notStarted } = useTenant()
 const router = useRouter()
@@ -131,8 +135,12 @@ function copyRef(text) {
   }
   el.remove()
 }
-watch(detail, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
-onBeforeUnmount(() => (document.body.style.overflow = ''))
+let giveBack = null // the page behind the receipt holds still (lib/pageScroll.js)
+watch(detail, (v) => {
+  if (v) giveBack ??= holdPage()
+  else (giveBack?.(), (giveBack = null))
+})
+onBeforeUnmount(() => giveBack?.())
 
 const paidOn = (iso) =>
   new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
@@ -147,6 +155,12 @@ const receiptOf = (r) => ({
   id: r.id, paymentId: r.paymentId ?? detail.value?.id, tenantId: r.tenantId ?? tenant.value?.id, propertyId: detail.value?.propertyId ?? property.value?.id,
   period: detail.value?.period, amount: r.amount, method: r.method, reference: r.reference, note: r.note, at: r.at ?? r.receivedAt,
 })
+// ── "Report a problem" with one payment (database/65) ──
+const issue = reactive({ open: false, receiptId: null, cashPaymentId: null, about: '' })
+const reportReceipt = (r) => Object.assign(issue, { open: true, receiptId: r.id, cashPaymentId: null, about: `${formatUGX(r.amount)} · ${paidOn(r.at ?? r.receivedAt)} · ${r.method}` })
+const reportCash = (c) => Object.assign(issue, { open: true, receiptId: null, cashPaymentId: c.id, about: `${formatUGX(c.amount)} · ${formatDate(c.paidOn)} · ${methodText(c)}` })
+const issueFor = (receiptId, cashId) => rental.payment_issues.find((i) => (receiptId && i.receiptId === receiptId) || (cashId && i.cashPaymentId === cashId)) ?? null
+const myIssues = computed(() => (tenant.value ? rental.payment_issues.filter((i) => i.tenantId === tenant.value.id) : []))
 const saveReceipt = (r) => saveRevenue(receiptOf(r))
 const shareReceipt = (r) => shareRevenue(receiptOf(r))
 
@@ -164,9 +178,6 @@ const tips = computed(() => {
   )
   return list
 })
-const tipIndex = ref(0)
-const tipTimer = setInterval(() => (tipIndex.value = (tipIndex.value + 1) % tips.value.length), 4000)
-onBeforeUnmount(() => clearInterval(tipTimer))
 
 </script>
 
@@ -198,9 +209,11 @@ onBeforeUnmount(() => clearInterval(tipTimer))
 
         <!-- Rotating tips -->
         <div class="mt-4 min-h-[2.5rem] overflow-hidden lg:col-span-2 lg:mt-6" aria-live="polite">
-          <Transition name="tip" mode="out-in">
-            <p :key="tipIndex" class="text-center text-[13px] leading-snug text-white/85 lg:text-left">{{ tips[tipIndex].text }}</p>
-          </Transition>
+          <RotatingText v-slot="{ item, index }" :items="tips" :every="4000">
+            <Transition name="tip" mode="out-in">
+              <p :key="index" class="text-center text-[13px] leading-snug text-white/85 lg:text-left">{{ item?.text }}</p>
+            </Transition>
+          </RotatingText>
         </div>
       </div>
     </header>
@@ -219,15 +232,15 @@ onBeforeUnmount(() => clearInterval(tipTimer))
             v-bind="press.row(c)"
             :chevron="false"
             data-my-pay
-            :title="c.method === 'mobile_money' ? `Mobile money${c.network ? ` · ${{ mtn: 'MTN', airtel: 'Airtel' }[c.network]}` : ''}` : 'Cash'"
-            :subtitle="`${formatDate(c.paidOn)}${c.status === 'rejected' && c.rejectReason ? ` · ${c.rejectReason}` : ''}`"
+            :title="methodText(c)"
+            :subtitle="`${formatDate(c.paidOn)}${c.status === 'confirmed' && c.debtDays ? ` · ${c.debtDays} debt day${c.debtDays === 1 ? '' : 's'} paid first` : ''}${c.status === 'rejected' && c.rejectReason ? ` · ${c.rejectReason}` : ''}`"
             :value="formatUGX(c.status === 'confirmed' || c.status === 'reversed' ? c.confirmedAmount ?? c.amount : c.amount)"
-            :value-sub="c.status === 'pending' ? 'being reviewed' : c.status === 'confirmed' ? 'confirmed' : c.status === 'reversed' ? 'reversed' : 'not confirmed'"
-            :value-class="c.status === 'confirmed' ? 'text-emerald-700' : c.status === 'rejected' ? 'text-red-600' : c.status === 'reversed' ? 'text-slate-400 line-through' : 'text-amber-700'"
+            :value-sub="c.status === 'pending' ? 'being reviewed' : c.status === 'confirmed' ? 'confirmed' : c.status === 'reversed' ? 'reversed' : c.status === 'cancelled' ? 'cancelled' : 'not confirmed'"
+            :value-class="c.status === 'confirmed' ? 'text-emerald-700' : c.status === 'rejected' ? 'text-red-600' : c.status === 'reversed' || c.status === 'cancelled' ? 'text-slate-400 line-through' : 'text-amber-700'"
           >
             <template #icon>
-              <span class="icon-disc" :class="c.method === 'mobile_money' ? 'disc-emerald' : 'disc-amber'">
-                <Smartphone v-if="c.method === 'mobile_money'" class="size-5" /><Banknote v-else class="size-5" />
+              <span class="icon-disc" :class="c.method === 'mobile_money' ? 'disc-emerald' : c.method === 'bank' ? 'disc-sky' : 'disc-amber'">
+                <Smartphone v-if="c.method === 'mobile_money'" class="size-5" /><Landmark v-else-if="c.method === 'bank'" class="size-5" /><Banknote v-else class="size-5" />
               </span>
             </template>
           </ListRow>
@@ -246,6 +259,10 @@ onBeforeUnmount(() => clearInterval(tipTimer))
               <span class="menu-ico bg-emerald-50 text-[#128c4a]"><MessageCircle class="size-4" /></span>
               <span class="flex-1 text-left">Share on WhatsApp</span>
             </button>
+            <button type="button" class="menu-item" @click="close(); reportCash(item)">
+              <span class="menu-ico bg-amber-50 text-amber-700"><Flag class="size-4" /></span>
+              <span class="flex-1 text-left">{{ issueFor(null, item.id) ? 'Problem reported' : 'Report a problem' }}</span>
+            </button>
             <button type="button" class="menu-item menu-item-danger" data-menu-delete @click="close(); hidePayment(item)">
               <span class="menu-ico"><Trash2 class="size-4" /></span>
               <span class="flex-1 text-left">Delete<span class="menu-sub">From this list only</span></span>
@@ -254,6 +271,22 @@ onBeforeUnmount(() => clearInterval(tipTimer))
         </template>
       </PressMenu>
     </section>
+
+    <!-- Payment problems this tenant reported, and the landlord's answers -->
+    <section v-if="myIssues.length" class="rise mt-6" style="--d: 80ms">
+      <h2 class="section-title">Problems you reported</h2>
+      <ul class="sheet divide-y divide-slate-100">
+        <li v-for="i in myIssues" :key="i.id" class="px-4 py-3.5 text-sm sm:px-5">
+          <p class="flex items-center justify-between gap-3">
+            <span class="truncate font-medium text-slate-900">{{ i.about }}</span>
+            <span class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold" :class="i.status === 'resolved' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'">{{ i.status === 'resolved' ? 'Answered' : 'Waiting' }}</span>
+          </p>
+          <p class="mt-1 text-slate-600">{{ i.message }}</p>
+          <p v-if="i.reply" class="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900"><strong>Landlord:</strong> {{ i.reply }}</p>
+        </li>
+      </ul>
+    </section>
+    <ReportIssueModal v-model="issue.open" :receipt-id="issue.receiptId" :cash-payment-id="issue.cashPaymentId" :about="issue.about" />
 
     <!-- Report cash -->
     <BaseModal v-model="cashOpen" title="Paid in cash" width="max-w-md">
@@ -428,7 +461,7 @@ onBeforeUnmount(() => clearInterval(tipTimer))
     <!-- Payment details -->
     <Teleport to="body">
       <Transition enter-active-class="transition-opacity duration-200" leave-active-class="transition-opacity duration-150" enter-from-class="opacity-0" leave-to-class="opacity-0">
-        <div v-if="detail" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px]" @click="detail = null" />
+        <div v-if="detail" class="fixed inset-0 z-50 bg-slate-900/50" @click="detail = null" />
       </Transition>
       <Transition name="sheet">
         <div
@@ -535,6 +568,15 @@ onBeforeUnmount(() => clearInterval(tipTimer))
                       @click="shareReceipt(r)"
                     >
                       <MessageCircle class="size-4" />
+                    </button>
+                    <button
+                      class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white shadow-sm transition hover:bg-amber-50 active:scale-95"
+                      :class="issueFor(r.id) ? 'text-amber-600' : 'text-slate-400'"
+                      :aria-label="`Report a problem with the payment of ${formatUGX(r.amount)}`"
+                      title="Report a problem"
+                      @click="reportReceipt(r)"
+                    >
+                      <Flag class="size-4" />
                     </button>
                   </li>
                 </ul>

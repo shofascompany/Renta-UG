@@ -12,7 +12,7 @@ Renta UG is already an installable web app (PWA). The steps below wrap that same
 - Landing page at `/` for browsers; inside the installed app people go straight to the app.
 
 ## Before you start (both stores)
-1. Deploy the latest code to Netlify and check `https://rentaug.netlify.app` opens.
+1. Deploy the latest code to Netlify and check `https://rentaug.store` opens.
 2. Add `VITE_SUPPORT_EMAIL` (a real contact email) in Netlify so the Privacy and Delete-account pages show it. Redeploy.
 3. Prepare: **512x512 icon** (`public/icon-512.png`), a **1024x500 feature graphic**, and **at least 2 phone screenshots** of the real app (take them on your phone).
 4. Store listing text: short description (80 chars), full description, category *Finance* or *House & Home*.
@@ -22,15 +22,15 @@ Renta UG is already an installable web app (PWA). The steps below wrap that same
 2. On your computer install Node 18+ and Java 17, then:
    ```
    npm i -g @bubblewrap/cli
-   bubblewrap init --manifest https://rentaug.netlify.app/manifest.webmanifest
+   bubblewrap init --manifest https://rentaug.store/manifest.webmanifest
    bubblewrap build
    ```
    (`twa-manifest.json` in this folder holds the same answers. Keep the `.keystore` file and its passwords safe; losing it means you cannot update the app.)
 3. `bubblewrap build` creates `app-release-bundle.aab`. Upload it in Play Console → **Production** (or *Internal testing* first).
-4. **Digital Asset Links:** Play Console → Setup → *App signing* → copy the **SHA-256 certificate fingerprint** (use the *App signing key*, plus your upload key if you like). Paste it into `public/.well-known/assetlinks.json` in place of `REPLACE_WITH_YOUR_APP_SIGNING_SHA256_FINGERPRINT`, deploy, and check `https://rentaug.netlify.app/.well-known/assetlinks.json` opens. Without this, the app shows a browser address bar.
+4. **Digital Asset Links:** Play Console → Setup → *App signing* → copy the **SHA-256 certificate fingerprint** (use the *App signing key*, plus your upload key if you like). Paste it into `public/.well-known/assetlinks.json` in place of `REPLACE_WITH_YOUR_APP_SIGNING_SHA256_FINGERPRINT`, deploy, and check `https://rentaug.store/.well-known/assetlinks.json` opens. Without this, the app shows a browser address bar.
 5. Fill in the Play forms:
-   - **Privacy policy URL:** `https://rentaug.netlify.app/privacy`
-   - **Account deletion URL** (Data safety → account deletion): `https://rentaug.netlify.app/delete-account`
+   - **Privacy policy URL:** `https://rentaug.store/privacy`
+   - **Account deletion URL** (Data safety → account deletion): `https://rentaug.store/delete-account`
    - **Data safety:** collects name, email, phone number, payment info (processed by Relworx), device identifiers (notifications). Data is encrypted in transit; users can request deletion.
    - **Content rating** questionnaire, **target audience** 18+, **ads:** none.
    - **Test account:** give Google a tenant login so reviewers can sign in.
@@ -48,7 +48,7 @@ Apple needs a **Mac with Xcode** and an Apple Developer account (<https://develo
    ```
 2. In Xcode: set the **Team**, the bundle id `ug.renta.app`, add the **Push Notifications** capability, set icons (1024x1024 App Store icon) and launch screen.
 3. Product → **Archive** → **Distribute App** → App Store Connect.
-4. In App Store Connect: add screenshots (6.7" and 5.5" iPhones), description, **Privacy Policy URL** `https://rentaug.netlify.app/privacy`, the **App Privacy** answers (same data as above), and a **demo account** for review.
+4. In App Store Connect: add screenshots (6.7" and 5.5" iPhones), description, **Privacy Policy URL** `https://rentaug.store/privacy`, the **App Privacy** answers (same data as above), and a **demo account** for review.
 5. Apple requires apps with accounts to let people **delete their account**: the `/delete-account` page covers the request process; mention it in the review notes.
 6. Submit for review (about 1 to 3 days).
 

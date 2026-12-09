@@ -79,7 +79,7 @@ const history = computed(() =>
 const showAll = ref(false)
 const shownReceipts = computed(() => (showAll.value ? receipts.value : receipts.value.slice(0, 5)))
 const forReceipt = (r) => {
-  const p = rental.payments.find((x) => x.id === r.paymentId)
+  const p = rental.paymentById(r.paymentId)
   return { id: r.id, paymentId: r.paymentId, tenantId: r.tenantId, propertyId: p?.propertyId, period: p?.period, amount: r.amount, method: r.method, reference: r.reference, note: r.note, at: r.receivedAt }
 }
 

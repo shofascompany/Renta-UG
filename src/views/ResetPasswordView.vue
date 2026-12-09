@@ -5,6 +5,7 @@ import { CircleAlert, Eye, EyeOff, KeyRound } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import Logo from '@/components/Logo.vue'
 import AuthBackground from '@/components/AuthBackground.vue'
+import { passwordProblem, PASSWORD_RULES } from '@/lib/password'
 
 // Step 2 of 2: opened from the emailed link (/reset-password?token=…). Save the new password for that
 // account, then everything is signed out and they go back to the sign-in page.
@@ -21,7 +22,8 @@ const busy = ref(false)
 
 async function submit() {
   error.value = ''
-  if (password.value.length < 8) return (error.value = 'Your password needs at least 8 characters.')
+  const weak = passwordProblem(password.value)
+  if (weak) return (error.value = weak)
   if (password.value !== confirm.value) return (error.value = 'The two passwords do not match.')
   busy.value = true
   try {
@@ -63,7 +65,9 @@ async function submit() {
                 <EyeOff v-if="show" class="size-4.5" /><Eye v-else class="size-4.5" />
               </button>
             </div>
-            <p class="mt-1 text-xs text-slate-500">At least 8 characters.</p>
+            <ul class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <li v-for="r in PASSWORD_RULES" :key="r.id" :class="r.test(password) ? 'text-emerald-700' : 'text-slate-500'">{{ r.test(password) ? '✓' : '○' }} {{ r.label }}</li>
+            </ul>
           </div>
           <div>
             <label class="label" for="rp-confirm">Confirm new password</label>

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   LayoutDashboard, Home, CreditCard, Bell, Building2, Users, Wallet, Send, LogOut, X,Briefcase, Archive, Inbox,
   Settings, BarChart3, History, UserCog, DoorOpen, Activity, Megaphone, Server, Download, Crown, ArrowRight, Lock, LifeBuoy, Star,
+  QrCode as QrIcon,
 } from '@lucide/vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -17,6 +18,10 @@ import MoveOutScreen from '@/components/MoveOutScreen.vue'
 import NotificationToast from '@/components/NotificationToast.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import RatePrompt from '@/components/RatePrompt.vue'
+import PreferredPaymentPrompt from '@/components/PreferredPaymentPrompt.vue'
+import OnboardingTour from '@/components/OnboardingTour.vue'
+import { onboarding } from '@/lib/onboarding'
+import { setAppScroll } from '@/lib/pageScroll'
 
 const auth = useAuthStore()
 const rental = useRentalStore()
@@ -174,6 +179,7 @@ const nav = computed(() => {
       { group: 'People & places', to: '/admin2026/landlords', label: 'Landlords', icon: Briefcase },
       { group: 'People & places', to: '/admin2026/tenants', label: 'Tenants', icon: Users },
       { group: 'People & places', to: '/admin2026/properties', label: 'Properties', icon: Building2 },
+      { group: 'People & places', to: '/admin2026/room-codes', label: 'QR stickers', short: 'Stickers', icon: QrIcon },
       { group: 'Money', to: '/admin2026/transactions', label: 'Transactions', short: 'Money', icon: History },
       { group: 'Money', to: '/admin2026/subscriptions', label: 'Subscriptions', icon: Crown, badge: billing.pending.length },
       { group: 'Money', to: '/admin2026/reports', label: 'Statistics', icon: BarChart3 },
@@ -225,6 +231,9 @@ const tenantSide = computed(() => auth.isTenant && !unlinked.value)
 const closeOnEscape = (e) => e.key === 'Escape' && mobileOpen.value && (mobileOpen.value = false)
 onMounted(() => window.addEventListener('keydown', closeOnEscape))
 onBeforeUnmount(() => window.removeEventListener('keydown', closeOnEscape))
+// Phones: <body> scrolls instead of the page, so the floating tab bar never moves (lib/pageScroll.js)
+onMounted(() => setAppScroll(true))
+onBeforeUnmount(() => setAppScroll(false))
 const settingsTab = computed(() => ({ to: settingsPath.value, label: 'Settings', icon: Settings, active: onSettings.value }))
 const withActive = (items) => items.map((item) => ({ ...item, active: isActive(item) }))
 
@@ -283,7 +292,7 @@ const logout = useSignOut()
     <!-- Tenants + landlords: no sidebar. Top bar with the bell (pages are in the tabs / top links). -->
     <header
       v-if="topNav && !setupMode"
-      class="topbar sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl"
+      class="topbar sticky top-0 z-30 border-b border-slate-200/70 bg-white/95"
       :class="[hasSide && 'lg:hidden', route.meta.focus && 'max-lg:hidden']"
     >
       <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -370,7 +379,7 @@ const logout = useSignOut()
     <Transition name="fade">
       <div
         v-if="mobileOpen && (!auth.isTenant || tenantSide)"
-        class="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[2px]"
+        class="fixed inset-0 z-40 bg-slate-900/50"
         :class="[!setupMode && !auth.isTenant && 'lg:hidden', auth.isTenant && 'max-lg:hidden']"
         @click="mobileOpen = false"
       />
@@ -520,7 +529,7 @@ const logout = useSignOut()
       aria-label="Main"
     >
       <div
-        class="tabbar pointer-events-auto mx-auto grid max-w-md gap-1 rounded-[1.6rem] border border-slate-200/80 bg-white/90 p-1.5 backdrop-blur-xl"
+        class="tabbar pointer-events-auto mx-auto grid max-w-md gap-1 rounded-[1.6rem] border border-slate-200/80 bg-white/[0.97] p-1.5"
         :class="tabs.length === 5 ? 'grid-cols-5' : tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-4'"
       >
         <RouterLink
@@ -547,7 +556,10 @@ const logout = useSignOut()
       <div v-if="navigating" class="nav-progress" role="progressbar" aria-label="Opening page" />
     </Transition>
     <NotificationToast />
-    <RatePrompt v-if="!auth.isSuperadmin" :allowed="canRate" />
+    <!-- First sign-in on this device: welcome screens + guided tour. The other pop-ups wait until it's over. -->
+    <OnboardingTour v-if="auth.isLandlord || auth.isTenant" :allowed="canRate" />
+    <RatePrompt v-if="!auth.isSuperadmin" :allowed="canRate && !onboarding.active" />
+    <PreferredPaymentPrompt v-if="auth.isTenant" :allowed="canRate && !onboarding.active" />
   </div>
 </template>
 
@@ -634,14 +646,16 @@ const logout = useSignOut()
     radial-gradient(60% 300px at 100% 100%, rgb(250 204 21 / 0.07), transparent 70%),
     var(--color-slate-50);
 }
-.setup-bar { background: rgb(255 255 255 / 0.8); backdrop-filter: blur(16px); box-shadow: inset 0 -1px 0 var(--color-slate-200); }
+/* Bars stay nearly solid instead of blurring what is behind them: a blur had to be redrawn on every
+   scroll frame, which made scrolling stutter on phones */
+.setup-bar { background: rgb(255 255 255 / 0.96); box-shadow: inset 0 -1px 0 var(--color-slate-200); }
 .setup-link {
   display: inline-flex; height: 2.5rem; align-items: center; gap: 0.4rem; border-radius: 0.8rem; padding: 0 0.75rem;
   font-size: 0.85rem; font-weight: 600; color: var(--color-slate-600); transition: background-color 0.15s ease, color 0.15s ease;
 }
 .setup-link:hover { color: var(--color-slate-900); background: var(--color-slate-100); }
 html.dark .setup-bg { background: transparent; }
-html.dark .setup-bar { background: rgb(0 0 0 / 0.85); box-shadow: inset 0 -1px 0 #1f1f1f; }
+html.dark .setup-bar { background: rgb(0 0 0 / 0.96); box-shadow: inset 0 -1px 0 #1f1f1f; }
 /* Dark mode: let the page's black background (with its soft top light) show through */
 html.dark .console-bg,
 html.dark .app-root { background: transparent; }

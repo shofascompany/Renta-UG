@@ -17,6 +17,7 @@ import DeleteTenantModal from '@/components/DeleteTenantModal.vue'
 import EndTenancyModal from '@/components/EndTenancyModal.vue'
 import PayStatus from '@/components/PayStatus.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AgreementsPanel from '@/components/AgreementsPanel.vue'
 
 
 // Full page about ONE tenant: who they are, where they live, their rental time and rent.
@@ -116,7 +117,7 @@ const endOpen = ref(false)
 <template>
   <div class="mx-auto max-w-lg">
     <!-- Back -->
-    <div class="sticky top-0 z-20 -mx-4 mb-4 flex items-center gap-2 bg-[var(--color-slate-50)]/85 px-4 py-2 backdrop-blur-lg sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:backdrop-blur-none">
+    <div class="sticky top-0 z-20 -mx-4 mb-4 flex items-center gap-2 bg-[var(--color-slate-50)]/95 px-4 py-2 sm:static sm:mx-0 sm:bg-transparent sm:px-0">
       <button type="button" class="flex h-11 items-center gap-1.5 rounded-2xl bg-white pr-4 pl-3 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 active:scale-95" @click="back">
         <ArrowLeft class="size-[1.1rem]" /> Back
       </button>
@@ -260,6 +261,9 @@ const endOpen = ref(false)
 
       <!-- App access given: the link to send, then the app icon once they have registered -->
       <AppInvite v-if="t.userId" :tenant-id="t.id" />
+
+      <!-- Signed tenancy agreement, with reminders before it ends -->
+      <AgreementsPanel :tenant-id="t.id" editable />
 
       <!-- Actions -->
       <div class="grid gap-2.5 pt-1">

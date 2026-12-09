@@ -1,11 +1,19 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { UserRound, Mail, ShieldCheck, CalendarDays, CheckCircle2, KeyRound, ChevronRight } from '@lucide/vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { UserRound, Mail, ShieldCheck, CalendarDays, CheckCircle2, KeyRound, ChevronRight, Wallet, ArrowRight } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDate } from '@/utils/format'
 import SettingsSubpage from '@/components/SettingsSubpage.vue'
+import BaseSelect from '@/components/BaseSelect.vue'
+import GoogleSignInButton from '@/components/GoogleSignInButton.vue'
+import { googleAvailable } from '@/lib/googleSignIn'
+import { TENANT_PAY_METHODS, payMethod } from '@/lib/payMethods'
 
 const auth = useAuthStore()
+const route = useRoute()
+// Opened from the Pay page's "Change payment method": the page opens on the dropdown, which glows briefly
+const fromPay = computed(() => route.hash === '#pay-method')
 
 const name = ref('')
 const phone = ref('')
@@ -41,6 +49,60 @@ async function save() {
     error.value = e.message
   } finally {
     busy.value = false
+  }
+}
+
+// Preferred way to pay (tenants): a dropdown, saved as soon as one is picked
+const preferred = computed(() => (['mobile_money', 'bank'].includes(auth.profile?.preferred_payment) ? auth.profile.preferred_payment : ''))
+const prefOptions = TENANT_PAY_METHODS.map((m) => ({ value: m.id, label: m.label, sub: m.hint }))
+const prefChoice = ref('')
+watch(preferred, (v) => (prefChoice.value = v), { immediate: true })
+const prefBusy = ref(false)
+const prefError = ref('')
+const prefSaved = ref(false)
+async function choosePreferred(id) {
+  if (!id || id === preferred.value || prefBusy.value) return
+  prefBusy.value = true
+  prefError.value = ''
+  prefSaved.value = false
+  try {
+    await auth.setPreferredPayment(id)
+    prefSaved.value = true
+  } catch (e) {
+    prefError.value = e.message
+    prefChoice.value = preferred.value // show what is really saved
+  } finally {
+    prefBusy.value = false
+  }
+}
+watch(prefChoice, choosePreferred)
+
+// ── Sign-in methods: Continue with Google, linked or not ──
+const googleOk = googleAvailable()
+const methods = ref(null) // { password, google: { email, linkedAt } | null }
+const googleBusy = ref(false)
+const googleError = ref('')
+const googleSaved = ref('')
+const confirmUnlink = ref(false)
+const loadMethods = async () => (methods.value = await auth.signInMethods())
+onMounted(loadMethods)
+async function onLinked(res) {
+  googleSaved.value = `Google is linked. You can now log in with Continue with Google (${res.email}).`
+  await loadMethods()
+}
+async function unlinkGoogle() {
+  googleBusy.value = true
+  googleError.value = ''
+  googleSaved.value = ''
+  try {
+    await auth.unlinkGoogle()
+    googleSaved.value = 'Google is unlinked. Log in with your email and password.'
+    confirmUnlink.value = false
+    await loadMethods()
+  } catch (e) {
+    googleError.value = e.message
+  } finally {
+    googleBusy.value = false
   }
 }
 
@@ -97,6 +159,78 @@ const details = computed(() => [
       To change your email address, contact {{ auth.isLandlord ? 'Renta UG support' : 'your landlord' }}.
     </p>
 
+    <!-- Tenants: the way they prefer to pay (the Pay page opens on it) -->
+    <section v-if="auth.isTenant" id="pay-method">
+      <h2 class="mb-3 px-1 text-xs font-medium tracking-wide text-slate-400 uppercase">Preferred way to pay</h2>
+      <div class="card p-4 sm:p-5" :class="fromPay && 'pm-flash'">
+        <label class="label" for="acc-pay-method">Payment method</label>
+        <BaseSelect
+          id="acc-pay-method"
+          v-model="prefChoice"
+          :options="prefOptions"
+          :icon="payMethod(prefChoice)?.icon ?? Wallet"
+          placeholder="Choose how you pay"
+          :disabled="prefBusy"
+        />
+        <p v-if="prefError" class="form-error mt-3" role="alert">{{ prefError }}</p>
+        <p v-else-if="prefBusy" class="mt-3 text-xs text-slate-500">Saving…</p>
+        <p v-else-if="prefSaved" class="mt-3 flex items-center gap-1.5 text-xs text-emerald-700"><CheckCircle2 class="size-3.5" /> Saved. The Pay page now opens on {{ payMethod(preferred).label.toLowerCase() }}.</p>
+        <p v-else class="mt-3 text-xs text-slate-500">{{ preferred ? `You pay with ${payMethod(preferred).label.toLowerCase()}: the Pay page opens on it.` : 'Not chosen yet.' }}</p>
+        <RouterLink v-if="fromPay && preferred" :to="{ name: 'tenant-pay' }" class="btn-primary mt-4 h-11 w-full rounded-2xl">
+          Continue to pay rent <ArrowRight class="size-4" />
+        </RouterLink>
+      </div>
+    </section>
+
+    <!-- Sign-in methods: Continue with Google -->
+    <section v-if="!auth.isSuperadmin && (googleOk || methods?.google)">
+      <h2 class="mb-3 px-1 text-xs font-medium tracking-wide text-slate-400 uppercase">Sign-in methods</h2>
+      <div class="card p-4 sm:p-5">
+        <div class="flex items-center gap-4">
+          <div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-slate-100">
+            <svg viewBox="0 0 48 48" class="size-5" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+            </svg>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium text-slate-900">Google</p>
+            <p class="mt-0.5 truncate text-sm text-slate-500">{{ methods?.google ? `Linked: ${methods.google.email}` : 'Not linked' }}</p>
+          </div>
+          <button
+            v-if="methods?.google && methods.password && !confirmUnlink"
+            type="button"
+            class="btn-secondary shrink-0"
+            :disabled="googleBusy"
+            @click="(confirmUnlink = true), (googleSaved = '')"
+          >
+            Unlink
+          </button>
+        </div>
+
+        <div v-if="confirmUnlink" class="mt-4 rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">
+          <p>Unlink Google? You will log in with your email and password. You can link it again at any time.</p>
+          <div class="mt-3 flex justify-end gap-2">
+            <button type="button" class="btn-secondary" :disabled="googleBusy" @click="confirmUnlink = false">Cancel</button>
+            <button type="button" class="btn-primary" :disabled="googleBusy" :data-busy="googleBusy" @click="unlinkGoogle">{{ googleBusy ? 'Unlinking…' : 'Unlink Google' }}</button>
+          </div>
+        </div>
+
+        <div v-if="!methods?.google && googleOk" class="mt-4">
+          <p class="mb-3 text-xs text-slate-500">Link the Google account that uses {{ auth.user?.email }}, then log in with one tap. Your password keeps working too.</p>
+          <GoogleSignInButton mode="link" context="use" :terms="false" @done="onLinked" />
+        </div>
+        <p v-if="methods?.google && methods.password === false" class="mt-3 text-xs text-slate-500">
+          You made this account with Google, so Google is how you log in. To also log in with a password, set one on the
+          <RouterLink :to="`${auth.home}/settings/password`" class="font-medium text-brand-700">Password</RouterLink> page.
+        </p>
+        <p v-if="googleError" class="form-error mt-3" role="alert">{{ googleError }}</p>
+        <p v-if="googleSaved" class="mt-3 flex items-center gap-1.5 text-xs text-emerald-700"><CheckCircle2 class="size-3.5 shrink-0" /> {{ googleSaved }}</p>
+      </div>
+    </section>
+
     <!-- Password -->
     <section>
       <h2 class="mb-3 px-1 text-xs font-medium tracking-wide text-slate-400 uppercase">Password</h2>
@@ -116,3 +250,15 @@ const details = computed(() => [
     </section>
   </SettingsSubpage>
 </template>
+
+<style scoped>
+/* Arrived from the Pay page: a short glow so the eye lands on the dropdown */
+/* No end frame: it fades back to the card's own shadow (dark mode has one) */
+.pm-flash { animation: pm-flash 1.8s ease-out 0.15s backwards; }
+@keyframes pm-flash {
+  0%, 35% { box-shadow: 0 0 0 3px var(--color-brand-500), 0 8px 24px -8px var(--color-brand-500); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-flash { animation: none; box-shadow: 0 0 0 2px var(--color-brand-500); }
+}
+</style>

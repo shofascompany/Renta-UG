@@ -56,8 +56,8 @@ function fit(ctx, text, max) {
 }
 
 /**
- * r = { id, amount, method, paidOn, confirmedOn, confirmedBy, months[], details,
- *       tenantName, tenantPhone, property, landlordName,
+ * r = { id, amount, method, paidOn, confirmedOn, confirmedBy, months[],
+ *       tenantName, tenantPhone, property, landlordName, debtDays?,
  *       window?: { from, to, days },
  *       instalments?: { period, rent, paid, balance, days, current, rows: [{ id, n, at, method, amount, days, totalAfter }] } }
  * With instalments (a month paid in turns) the receipt grows a table listing every payment.
@@ -110,6 +110,13 @@ export function drawReceipt(r) {
   ctx.textAlign = 'right'
   ctx.font = `700 26px ${FONT}`
   ctx.fillText(inst && inst.balance > 0 ? 'PART PAYMENT · CONFIRMED' : 'PAID · CONFIRMED', R, 300)
+  // Debt days this payment paid for first (rental time that had already run out), when there were any
+  if (r.debtDays > 0) {
+    ctx.fillStyle = '#b45309'
+    ctx.font = `600 22px ${FONT}`
+    ctx.fillText(`Includes ${r.debtDays} debt day${r.debtDays === 1 ? '' : 's'} paid first`, R, 338)
+    ctx.fillStyle = INK
+  }
   ctx.textAlign = 'left'
 
   // Details: two columns of label / value
@@ -126,7 +133,6 @@ export function drawReceipt(r) {
       ['Date paid', day(r.paidOn)],
       ['Confirmed on', day(r.confirmedOn)],
       ['Confirmed by', r.confirmedBy],
-      ['Details', r.details],
     ],
   ]
   const colW = (R - L - 60) / 2

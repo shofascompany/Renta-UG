@@ -3,7 +3,7 @@ import BaseSelect from '@/components/BaseSelect.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Search, Building2, House, DoorOpen, HousePlus, Minus, ArrowLeft } from '@lucide/vue'
-import { useRentalStore } from '@/stores/rental'
+import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { searcher } from '@/lib/search'
 import { useRentAnalytics } from '@/composables/useRentAnalytics'
@@ -46,7 +46,7 @@ const houses = computed(() =>
 const vacantUnits = computed(() =>
   rental.properties
     .filter((p) => !rental.tenantForProperty(p.id))
-    .sort((x, y) => rental.placeName(x.id).localeCompare(rental.placeName(y.id), undefined, { numeric: true })),
+    .sort((x, y) => naturalCompare(rental.placeName(x.id), rental.placeName(y.id))),
 )
 
 // A rental is also found by its rooms and the people in them

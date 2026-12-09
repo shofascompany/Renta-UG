@@ -5,7 +5,7 @@
 -- Paste the whole file into Supabase → SQL Editor → Run.
 -- It also creates the main admin login (12_main_admin.sql); sign in at /admin2026.
 --
--- Includes: 00_reset.sql, 01_profiles.sql, 02_properties.sql, 03_tenants.sql, 04_payments.sql, 05_notifications.sql, 07_functions.sql, 08_policies.sql, 09_realtime.sql, 11_backfill_profiles.sql, 12_main_admin.sql, 13_first_login_password.sql, 14_tenant_records.sql, 15_tenant_stays.sql, 16_reminders_push_momo.sql, 17_cash_receipts_inbox.sql, 18_smart_notifications.sql, 19_login_email_check.sql, 20_login_phone_check.sql, 21_recharge.sql, 22_month_start_notices.sql, 23_notification_delete.sql, 24_cash_confirmation.sql, 25_tenant_phone_first_login.sql, 26_rentals.sql, 27_one_house_per_tenant.sql, 28_cash_any_time.sql, 29_paid_rental_time.sql, 30_move_out_requests.sql, 31_calm_notifications.sql, 32_admin_console.sql, 33_landlord_owns_issues.sql, 34_archive_and_clear.sql, 35_consistency.sql, 36_part_payments.sql, 37_email_verification.sql, 38_app_downloads.sql, 40_app_installs.sql, 41_manual_mobile_money.sql, 42_tenant_own_details.sql, 43_heard_from.sql, 44_security_hardening.sql, 45_landlord_subscriptions.sql, 46_subscription_tiers.sql, 47_no_free_trial.sql, 48_no_reason_codes.sql, 49_protected_account.sql, 50_permanent_account.sql, 51_capacity_and_cash_subscriptions.sql, 52_part_payment_days.sql, 53_subscription_30_day_months.sql, 54_browser_write_limits.sql, 55_edit_payment.sql, 56_phone_any_country.sql, 57_smartphone_after_first_open.sql, 58_visits_downloads_ratings.sql, 59_live_visits_and_app_downloads.sql, 60_signed_in_accounts.sql, 61_exact_time.sql, 62_tenant_payment_details.sql, 63_reverse_payment.sql, 64_remove_app_access.sql
+-- Includes: 00_reset.sql, 01_profiles.sql, 02_properties.sql, 03_tenants.sql, 04_payments.sql, 05_notifications.sql, 07_functions.sql, 08_policies.sql, 09_realtime.sql, 11_backfill_profiles.sql, 12_main_admin.sql, 13_first_login_password.sql, 14_tenant_records.sql, 15_tenant_stays.sql, 16_reminders_push_momo.sql, 17_cash_receipts_inbox.sql, 18_smart_notifications.sql, 19_login_email_check.sql, 20_login_phone_check.sql, 21_recharge.sql, 22_month_start_notices.sql, 23_notification_delete.sql, 24_cash_confirmation.sql, 25_tenant_phone_first_login.sql, 26_rentals.sql, 27_one_house_per_tenant.sql, 28_cash_any_time.sql, 29_paid_rental_time.sql, 30_move_out_requests.sql, 31_calm_notifications.sql, 32_admin_console.sql, 33_landlord_owns_issues.sql, 34_archive_and_clear.sql, 35_consistency.sql, 36_part_payments.sql, 37_email_verification.sql, 38_app_downloads.sql, 40_app_installs.sql, 41_manual_mobile_money.sql, 42_tenant_own_details.sql, 43_heard_from.sql, 44_security_hardening.sql, 45_landlord_subscriptions.sql, 46_subscription_tiers.sql, 47_no_free_trial.sql, 48_no_reason_codes.sql, 49_protected_account.sql, 50_permanent_account.sql, 51_capacity_and_cash_subscriptions.sql, 52_part_payment_days.sql, 53_subscription_30_day_months.sql, 54_browser_write_limits.sql, 55_edit_payment.sql, 56_phone_any_country.sql, 57_smartphone_after_first_open.sql, 58_visits_downloads_ratings.sql, 59_live_visits_and_app_downloads.sql, 60_signed_in_accounts.sql, 61_exact_time.sql, 62_tenant_payment_details.sql, 63_reverse_payment.sql, 64_remove_app_access.sql, 65_refs_issues_agreements_photos_sms.sql, 66_cancel_payment_request.sql, 67_notification_timing.sql, 68_bank_preferred_30day.sql, 69_second_bank.sql, 70_room_codes.sql, 71_room_stickers.sql, 72_stickers_fresh_start.sql, 73_sticker_download_and_move.sql, 74_sticker_unassign.sql, 75_google_sign_in.sql, 76_sticker_remove_reason.sql
 -- ============================================================================
 
 -- ────────────── 00_reset.sql ──────────────
@@ -72,6 +72,7 @@ drop function if exists public.admin_archive_and_clear(uuid, text) cascade;
 drop table if exists public.email_verifications cascade;
 drop table if exists public.signup_sources cascade;
 drop table if exists public.web_installs, public.site_visitors, public.site_visit_days, public.app_ratings, public.app_rating_asks, public.app_devices, public.site_visits cascade;
+drop table if exists public.room_code_changes, public.room_stickers, public.room_sticker_batches, public.room_sticker_requests, public.room_sticker_checks, public.room_codes_retired, public.renta_once cascade;
 
 -- ────────────── 01_profiles.sql ──────────────
 
@@ -7307,3 +7308,1995 @@ end $$;
 
 revoke execute on function public.remove_app_access(uuid) from public, anon;
 grant execute on function public.remove_app_access(uuid) to authenticated;
+
+-- ────────────── 65_refs_issues_agreements_photos_sms.sql ──────────────
+
+-- 65 · "report a problem" on a payment + tenancy agreements (with expiry reminders) + house photos + SMS delivery
+--      marks. Safe to run again; no data is deleted.
+--
+--  1. Tenants submit mobile money without a transaction ID (the 4-value submit_mobile_payment stays).
+--  2. payment_issues: a tenant reports that a payment record is wrong; the landlord answers and closes it.
+--  3. tenant_agreements + private storage bucket "agreements": the landlord uploads the signed agreement
+--     (PDF or photo). The tenant can open their own. Reminders go out 30, 7 and 1 day(s) before it ends, and on
+--     the day (agreement_reminders(), run by the server every minute: each reminder is sent once).
+--  4. properties.photo_path + private storage bucket "property-photos" (the landlord's own folder only).
+--  5. notifications.sms_sent_at / sms_status: each tenant notice is texted at most once (server/sms.js).
+
+-- ── 1. No transaction ID: the tenant submits without typing one (the landlord checks their own messages) ──
+-- (An earlier draft of this file asked for it; anything it made is taken away again.)
+drop function if exists public.submit_mobile_payment(bigint, text, text, text, text);
+drop function if exists public.txn_ref_taken(text, text);
+drop function if exists public.clean_txn_ref(text);
+drop index if exists public.cash_payments_txn_ref_key;
+
+-- The registered name is no longer asked: only the number the tenant paid from (the name is kept when given)
+create or replace function public.submit_mobile_payment(
+  p_amount bigint,
+  p_network text,
+  p_payer_phone text,
+  p_payer_name text
+) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_digits text := regexp_replace(coalesce(p_payer_phone, ''), '\D', '', 'g');
+  v_phone text;
+  v_name text := nullif(left(upper(regexp_replace(trim(coalesce(p_payer_name, '')), '\s+', ' ', 'g')), 80), '');
+  v_id uuid;
+begin
+  if not exists (select 1 from public.profiles where id = auth.uid() and role = 'tenant') then
+    raise exception 'Only tenants can submit a mobile money payment here.';
+  end if;
+  if v_digits ~ '^0?7\d{8}$' then v_phone := '+256' || right(v_digits, 9);
+  elsif v_digits ~ '^2567\d{8}$' then v_phone := '+' || v_digits;
+  else raise exception 'Enter the Ugandan mobile money number you paid from, for example 0772 123 456.';
+  end if;
+
+  v_id := public.submit_payment(
+    null, p_amount, null,
+    format('Sent from %s%s (given by the tenant, not checked)', v_phone, coalesce(', registered to ' || v_name, '')),
+    'mobile_money', p_network);
+  update public.cash_payments set payer_phone = v_phone, payer_name = v_name where id = v_id;
+  return v_id;
+end $$;
+revoke execute on function public.submit_mobile_payment(bigint, text, text, text) from public, anon;
+grant execute on function public.submit_mobile_payment(bigint, text, text, text) to authenticated;
+
+-- ── 2. Report a problem with a payment ──
+create table if not exists public.payment_issues (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants (id) on delete cascade,
+  landlord_id uuid not null references auth.users (id) on delete cascade,
+  receipt_id uuid references public.payment_receipts (id) on delete set null,
+  cash_payment_id uuid references public.cash_payments (id) on delete set null,
+  about text not null,                       -- what the payment was, at the time ("USh 300,000 · 4 Dec 2026 · MTN")
+  message text not null check (length(message) between 5 and 1000),
+  status text not null default 'open' check (status in ('open', 'resolved')),
+  reply text,
+  resolved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists payment_issues_landlord_idx on public.payment_issues (landlord_id, status);
+create index if not exists payment_issues_tenant_idx on public.payment_issues (tenant_id);
+alter table public.payment_issues enable row level security;
+
+drop policy if exists "issues tenant read" on public.payment_issues;
+drop policy if exists "issues landlord read" on public.payment_issues;
+drop policy if exists "issues admin read" on public.payment_issues;
+create policy "issues tenant read" on public.payment_issues for select to authenticated using (tenant_id = public.my_tenant_id());
+create policy "issues landlord read" on public.payment_issues for select to authenticated using (landlord_id = auth.uid());
+create policy "issues admin read" on public.payment_issues for select to authenticated using (public.is_superadmin());
+revoke all on public.payment_issues from anon;
+grant select on public.payment_issues to authenticated; -- changes only through the two functions below
+grant all on public.payment_issues to service_role;
+
+do $$ begin
+  alter publication supabase_realtime add table public.payment_issues;
+exception when duplicate_object then null; end $$;
+
+-- Tenant: report a problem with one of their payments (a receipt, or a submission)
+create or replace function public.report_payment_issue(p_receipt_id uuid, p_cash_payment_id uuid, p_message text)
+returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_tenant public.tenants%rowtype;
+  v_about text;
+  v_msg text := trim(coalesce(p_message, ''));
+  v_id uuid;
+begin
+  select * into v_tenant from public.tenants where id = public.my_tenant_id();
+  if v_tenant.id is null then raise exception 'Only tenants can report a payment problem.'; end if;
+  if length(v_msg) < 5 then raise exception 'Say what is wrong (at least a few words).'; end if;
+  if length(v_msg) > 1000 then raise exception 'Keep it under 1,000 characters.'; end if;
+
+  if p_receipt_id is not null then
+    select format('USh %s · %s · %s', to_char(r.amount, 'FM999,999,999,999'), to_char(r.received_at at time zone 'Africa/Kampala', 'DD Mon YYYY'), r.method)
+      into v_about from public.payment_receipts r where r.id = p_receipt_id and r.tenant_id = v_tenant.id;
+  elsif p_cash_payment_id is not null then
+    select format('USh %s · %s · %s (%s)', to_char(c.amount, 'FM999,999,999,999'), to_char(c.paid_on, 'DD Mon YYYY'),
+                  case c.method when 'mobile_money' then upper(coalesce(c.network, 'mobile money')) else 'Cash' end, c.status)
+      into v_about from public.cash_payments c where c.id = p_cash_payment_id and c.tenant_id = v_tenant.id;
+  end if;
+  if v_about is null then raise exception 'That payment was not found on your account.'; end if;
+
+  if exists (select 1 from public.payment_issues where tenant_id = v_tenant.id and status = 'open'
+             and (receipt_id = p_receipt_id or cash_payment_id = p_cash_payment_id)) then
+    raise exception 'You already reported this payment. Your landlord will answer it.';
+  end if;
+
+  insert into public.payment_issues (tenant_id, landlord_id, receipt_id, cash_payment_id, about, message)
+  values (v_tenant.id, v_tenant.landlord_id, p_receipt_id, p_cash_payment_id, v_about, v_msg)
+  returning id into v_id;
+
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (v_tenant.landlord_id, 'payment', format('%s reported a payment problem', v_tenant.full_name),
+          format('%s: "%s"', v_about, left(v_msg, 160)), '/landlord/payments?issues=1');
+  return v_id;
+end $$;
+revoke execute on function public.report_payment_issue(uuid, uuid, text) from public, anon;
+grant execute on function public.report_payment_issue(uuid, uuid, text) to authenticated;
+
+-- Landlord: answer and close a reported problem. The tenant is told.
+create or replace function public.resolve_payment_issue(p_id uuid, p_reply text)
+returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  i public.payment_issues%rowtype;
+  v_reply text := trim(coalesce(p_reply, ''));
+begin
+  select * into i from public.payment_issues where id = p_id and landlord_id = auth.uid() for update;
+  if i.id is null then raise exception 'That report was not found.'; end if;
+  if i.status = 'resolved' then raise exception 'This report is already closed.'; end if;
+  if length(v_reply) < 2 then raise exception 'Write a short answer for your tenant.'; end if;
+  if length(v_reply) > 1000 then raise exception 'Keep the answer under 1,000 characters.'; end if;
+
+  update public.payment_issues set status = 'resolved', reply = v_reply, resolved_at = now() where id = p_id;
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (i.landlord_id, i.tenant_id, 'payment', 'Payment problem answered',
+          format('About %s: %s', i.about, v_reply));
+end $$;
+revoke execute on function public.resolve_payment_issue(uuid, text) from public, anon;
+grant execute on function public.resolve_payment_issue(uuid, text) to authenticated;
+
+-- ── 3. Tenancy agreements ──
+create table if not exists public.tenant_agreements (
+  id uuid primary key default gen_random_uuid(),
+  landlord_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  tenant_id uuid not null references public.tenants (id) on delete cascade,
+  file_path text not null unique,            -- in the "agreements" bucket: <landlord id>/<tenant id>/<file>
+  file_name text not null,
+  starts_on date,
+  ends_on date,
+  reminders_sent text[] not null default '{}', -- '30', '7', '1', '0' once sent
+  created_at timestamptz not null default now(),
+  check (ends_on is null or starts_on is null or ends_on >= starts_on)
+);
+create index if not exists tenant_agreements_tenant_idx on public.tenant_agreements (tenant_id);
+create index if not exists tenant_agreements_ends_idx on public.tenant_agreements (ends_on) where ends_on is not null;
+alter table public.tenant_agreements enable row level security;
+
+drop policy if exists "agreements landlord" on public.tenant_agreements;
+drop policy if exists "agreements tenant read" on public.tenant_agreements;
+create policy "agreements landlord" on public.tenant_agreements for all to authenticated
+  using (public.is_landlord() and landlord_id = auth.uid())
+  with check (public.is_landlord() and landlord_id = auth.uid()
+              and exists (select 1 from public.tenants t where t.id = tenant_id and t.landlord_id = auth.uid())
+              and file_path like auth.uid()::text || '/%');
+create policy "agreements tenant read" on public.tenant_agreements for select to authenticated
+  using (tenant_id = public.my_tenant_id());
+revoke all on public.tenant_agreements from anon;
+grant select, insert, update, delete on public.tenant_agreements to authenticated;
+grant all on public.tenant_agreements to service_role;
+
+do $$ begin
+  alter publication supabase_realtime add table public.tenant_agreements;
+exception when duplicate_object then null; end $$;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('agreements', 'agreements', false, 10485760, array['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "agreements files landlord" on storage.objects;
+drop policy if exists "agreements files tenant read" on storage.objects;
+create policy "agreements files landlord" on storage.objects for all to authenticated
+  using (bucket_id = 'agreements' and public.is_landlord() and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'agreements' and public.is_landlord() and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "agreements files tenant read" on storage.objects for select to authenticated
+  using (bucket_id = 'agreements' and name in (select a.file_path from public.tenant_agreements a where a.tenant_id = public.my_tenant_id()));
+
+-- Expiry reminders: 30, 7 and 1 day(s) before the end, and on the day. Each one once. Run by the server
+-- (service role) every minute; returns how many were sent.
+create or replace function public.agreement_reminders() returns int
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  a record;
+  v_left int;
+  v_key text;
+  v_n int := 0;
+  v_today date := (now() at time zone 'Africa/Kampala')::date;
+begin
+  for a in
+    select g.*, t.full_name as tenant_name
+    from public.tenant_agreements g join public.tenants t on t.id = g.tenant_id
+    where g.ends_on is not null and g.ends_on between v_today and v_today + 30
+  loop
+    v_left := a.ends_on - v_today;
+    v_key := case when v_left = 0 then '0' when v_left <= 1 then '1' when v_left <= 7 then '7' else '30' end;
+    continue when v_key = any (a.reminders_sent);
+    update public.tenant_agreements set reminders_sent = array(select distinct unnest(reminders_sent || v_key)) where id = a.id;
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (a.landlord_id, 'reminder',
+            case when v_left = 0 then format('%s''s agreement ends today', a.tenant_name)
+                 else format('%s''s agreement ends in %s day%s', a.tenant_name, v_left, case when v_left = 1 then '' else 's' end) end,
+            format('The tenancy agreement ends on %s. Renew it or plan the move-out.', to_char(a.ends_on, 'DD Mon YYYY')),
+            '/landlord/tenants/' || a.tenant_id);
+    insert into public.notifications (landlord_id, tenant_id, type, title, body)
+    values (a.landlord_id, a.tenant_id, 'reminder', 'Tenancy agreement',
+            case when v_left = 0 then 'Your tenancy agreement ends today. Talk to your landlord about renewing it.'
+                 else format('Your tenancy agreement ends on %s (in %s day%s). Talk to your landlord about renewing it.',
+                             to_char(a.ends_on, 'DD Mon YYYY'), v_left, case when v_left = 1 then '' else 's' end) end);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+revoke execute on function public.agreement_reminders() from public, anon, authenticated;
+grant execute on function public.agreement_reminders() to service_role;
+
+-- ── 4. House photos ──
+alter table public.properties add column if not exists photo_path text;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('property-photos', 'property-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "property photos landlord" on storage.objects;
+create policy "property photos landlord" on storage.objects for all to authenticated
+  using (bucket_id = 'property-photos' and public.is_landlord() and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'property-photos' and public.is_landlord() and (storage.foldername(name))[1] = auth.uid()::text);
+-- A tenant can see the photo of the house they live in
+drop policy if exists "property photos tenant read" on storage.objects;
+create policy "property photos tenant read" on storage.objects for select to authenticated
+  using (bucket_id = 'property-photos' and name in (
+    select p.photo_path from public.properties p join public.tenants t on t.property_id = p.id
+    where t.id = public.my_tenant_id() and p.photo_path is not null));
+
+-- ── 5. SMS delivery marks ──
+alter table public.notifications add column if not exists sms_sent_at timestamptz;
+alter table public.notifications add column if not exists sms_status text;
+
+-- ────────────── 66_cancel_payment_request.sql ──────────────
+
+-- 66 · a tenant cancels a payment request they submitted (safe to run again; no data is deleted)
+--
+--  While the landlord has not confirmed or rejected it yet, the tenant can cancel their own request. It stays in the
+--  records as 'cancelled' (nothing was credited, so nothing is undone), the landlord is told, and their "to confirm"
+--  list no longer shows it. Once confirmed or rejected it can no longer be cancelled.
+
+alter table public.cash_payments drop constraint if exists cash_payments_status_check;
+alter table public.cash_payments add constraint cash_payments_status_check
+  check (status in ('pending', 'confirmed', 'rejected', 'reversed', 'cancelled'));
+
+create or replace function public.cancel_payment_request(p_id uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  c public.cash_payments%rowtype;
+  v_name text;
+begin
+  select * into c from public.cash_payments
+  where id = p_id and tenant_id = public.my_tenant_id() and submitted_role = 'tenant'
+  for update;
+  if not found then raise exception 'That payment request was not found.'; end if;
+  if c.status <> 'pending' then
+    raise exception 'This payment is already %, so it can no longer be cancelled.', c.status;
+  end if;
+
+  update public.cash_payments set status = 'cancelled', reviewed_at = now() where id = c.id;
+
+  select full_name into v_name from public.tenants where id = c.tenant_id;
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (c.landlord_id, 'cash', 'Payment request cancelled',
+    format('%s cancelled their %s payment request of %s. There is nothing to confirm.',
+      coalesce(v_name, 'A tenant'), case when c.method = 'mobile_money' then 'mobile money' else 'cash' end, public.ugx(c.amount)),
+    '/landlord/payments');
+end $$;
+
+revoke execute on function public.cancel_payment_request(uuid) from public, anon;
+grant execute on function public.cancel_payment_request(uuid) to authenticated;
+
+-- ────────────── 67_notification_timing.sql ──────────────
+
+-- 67 · notifications at the right time, with the right words (safe to run again; no data is deleted)
+--
+--  1. Payment request sent (tenant): says it was SENT to the landlord, not "received" (nobody has checked the money
+--     yet). Cash requests now get the same note (before: nothing).
+--  2. Payment request cancelled: the tenant's own inbox records it too (not texted: they did it themselves).
+--  3. Rent reminders (overdue / debt days) and "rental time ending" reminders wait while the tenant has a payment
+--     request waiting for their landlord: they have paid, the landlord just has not confirmed yet.
+--  4. "Your rental time ends today" is only sent while it has not ended yet (the daily job runs at 09:00; a rent
+--     clock earlier in the morning has already passed by then, and the overdue reminder covers it).
+--  5. Tenancy agreement reminders: daytime only (08:00–20:00 Kampala), and not for tenants who have moved out.
+--  6. NEW: a landlord with payment requests waiting more than 24 hours is reminded once a day (daytime).
+
+-- ── 1. Submit a payment: the tenant is told it was sent ──
+create or replace function public.submit_payment(
+  p_tenant_id uuid,
+  p_amount bigint,
+  p_paid_on date default null,
+  p_note text default null,
+  p_method text default 'cash',
+  p_network text default null
+) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  v_role text;
+  v_tenant record;
+  v_house text;
+  v_rent bigint;
+  v_outstanding bigint;
+  v_pending bigint;
+  v_paid_on date := coalesce(p_paid_on, public.kampala_today());
+  v_method text := coalesce(nullif(p_method, ''), 'cash');
+  v_network text := nullif(lower(p_network), '');
+  v_net_label text;
+  v_note text := nullif(trim(p_note), '');
+  v_id uuid;
+begin
+  if v_method not in ('cash', 'mobile_money') then raise exception 'Choose cash or mobile money.'; end if;
+  if v_method = 'mobile_money' and v_network is not null and v_network not in ('mtn', 'airtel') then
+    raise exception 'Choose MTN or Airtel.';
+  end if;
+  v_net_label := case v_network when 'mtn' then 'MTN' when 'airtel' then 'Airtel' end;
+
+  select role into v_role from public.profiles where id = me;
+  if v_role = 'tenant' then
+    select * into v_tenant from public.tenants where id = coalesce(p_tenant_id, public.my_tenant_id()) and user_id = me;
+    if not found or v_tenant.property_id is null then raise exception 'You are not connected to a house.'; end if;
+    if (select count(*) from public.cash_payments where tenant_id = v_tenant.id and status = 'pending') >= 3 then
+      raise exception 'You already have payments waiting for your landlord. Wait for them to be checked first.';
+    end if;
+    if v_method = 'mobile_money' and not exists (
+      select 1 from public.landlord_pay_accounts where landlord_id = v_tenant.landlord_id and network = v_network
+    ) then
+      raise exception 'Your landlord has not added a number for this network.';
+    end if;
+    if v_method = 'mobile_money' and coalesce(length(v_note), 0) < 5 then
+      raise exception 'Enter the full names registered on the line you paid from.';
+    end if;
+  elsif public.is_landlord() then
+    select * into v_tenant from public.tenants where id = p_tenant_id and landlord_id = me;
+    if not found then raise exception 'Tenant not found.'; end if;
+    if v_tenant.property_id is null then raise exception 'This tenant no longer rents from you.'; end if;
+    v_role := 'landlord';
+  else
+    raise exception 'Only tenants and landlords can record payments.';
+  end if;
+
+  if p_amount is null or p_amount <= 0 then raise exception 'Enter an amount greater than zero.'; end if;
+  if v_paid_on > public.kampala_today() then raise exception 'The payment date cannot be in the future.'; end if;
+  if v_paid_on < public.kampala_today() - 366 then raise exception 'The payment date is more than a year ago.'; end if;
+
+  select name, rent into v_house, v_rent from public.properties where id = v_tenant.property_id;
+  v_outstanding := public.tenant_outstanding(v_tenant.id);
+  select coalesce(sum(amount), 0) into v_pending from public.cash_payments where tenant_id = v_tenant.id and status = 'pending';
+
+  if p_amount + v_pending > v_outstanding then
+    if coalesce(v_rent, 0) <= 0 then
+      raise exception 'This house has no monthly rent set, so money beyond what is owed cannot be recorded.';
+    end if;
+    if p_amount + v_pending - v_outstanding > v_rent * 24 then
+      raise exception '%', format('That pays more than 2 years ahead (rent is %s a month).', public.ugx(v_rent));
+    end if;
+  end if;
+
+  insert into public.cash_payments (tenant_id, landlord_id, amount, paid_on, note, submitted_by, submitted_role, method, network)
+  values (v_tenant.id, v_tenant.landlord_id, p_amount, v_paid_on, v_note, me, v_role, v_method, v_network)
+  returning id into v_id;
+
+  if v_role = 'tenant' then
+    if v_method = 'mobile_money' then
+      insert into public.staff_notifications (user_id, type, title, body, url)
+      values (v_tenant.landlord_id, 'cash', 'Mobile money to confirm',
+        format('%s says they sent you %s on %s%s. %s. Check your phone, then confirm it.',
+          v_tenant.full_name, public.ugx(p_amount), coalesce(v_net_label, 'mobile money'),
+          coalesce(' (' || v_house || ')', ''), coalesce(v_note, 'No sender details given')),
+        '/landlord/payments');
+    else
+      insert into public.staff_notifications (user_id, type, title, body, url)
+      values (v_tenant.landlord_id, 'cash', 'Cash payment to confirm',
+        format('%s says they paid you %s in cash on %s%s. Please confirm the amount you received.',
+          v_tenant.full_name, public.ugx(p_amount), to_char(v_paid_on, 'FMDD Mon YYYY'), coalesce(' for ' || v_house, '')),
+        '/landlord/payments');
+    end if;
+    insert into public.notifications (landlord_id, tenant_id, type, title, body)
+    values (v_tenant.landlord_id, v_tenant.id, 'payment', 'Payment request sent',
+      format('Your %s payment of %s was sent to your landlord for confirmation. It is added to your rent as soon as they confirm it.',
+        case when v_method = 'mobile_money' then coalesce(v_net_label, 'mobile money') else 'cash' end, public.ugx(p_amount)));
+  else
+    perform public.confirm_cash_payment(v_id, null); -- the landlord received it: it counts now
+  end if;
+
+  return v_id;
+end $$;
+revoke execute on function public.submit_payment(uuid, bigint, date, text, text, text) from public, anon;
+grant execute on function public.submit_payment(uuid, bigint, date, text, text, text) to authenticated;
+
+-- ── 2. Cancel a payment request: the tenant's inbox records it too ──
+create or replace function public.cancel_payment_request(p_id uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  c public.cash_payments%rowtype;
+  v_name text;
+  v_kind text;
+begin
+  select * into c from public.cash_payments
+  where id = p_id and tenant_id = public.my_tenant_id() and submitted_role = 'tenant'
+  for update;
+  if not found then raise exception 'That payment request was not found.'; end if;
+  if c.status <> 'pending' then
+    raise exception 'This payment is already %, so it can no longer be cancelled.', c.status;
+  end if;
+
+  update public.cash_payments set status = 'cancelled', reviewed_at = now() where id = c.id;
+
+  v_kind := case when c.method = 'mobile_money' then 'mobile money' else 'cash' end;
+  select full_name into v_name from public.tenants where id = c.tenant_id;
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (c.landlord_id, 'cash', 'Payment request cancelled',
+    format('%s cancelled their %s payment request of %s. There is nothing to confirm.',
+      coalesce(v_name, 'A tenant'), v_kind, public.ugx(c.amount)),
+    '/landlord/payments');
+  -- 'general': shown in the app, never texted (the tenant did it themselves)
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (c.landlord_id, c.tenant_id, 'general', 'Payment request cancelled',
+    format('You cancelled your %s payment request of %s. Nothing was added to your rent.', v_kind, public.ugx(c.amount)));
+end $$;
+revoke execute on function public.cancel_payment_request(uuid) from public, anon;
+grant execute on function public.cancel_payment_request(uuid) to authenticated;
+
+-- ── 3. Overdue / debt-day reminders: not while a payment request is waiting for the landlord ──
+create or replace function public.send_overdue_reminders() returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  today date := public.kampala_today();
+  v_hour integer := extract(hour from now() at time zone 'Africa/Kampala');
+  n integer;
+begin
+  if v_hour < 8 or v_hour >= 20 then return 0; end if;
+
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  select t.landlord_id, t.id, 'rent_due', 'Rent reminder',
+    case when o.amount > 0
+      then format('%s for %s has been unpaid since %s. Please pay on the Payments page.',
+             public.ugx(o.amount::bigint), p.name, to_char(o.since, 'FMDD Mon YYYY'))
+      else format('Your rent month for %s ended on %s. You now have %s debt day%s: they will be taken from your next month, which still runs from %s. Please pay soon.',
+             p.name, to_char(t.lease_end, 'FMDD Mon YYYY'), d.debt,
+             case when d.debt = 1 then '' else 's' end, to_char(t.lease_end, 'FMDD Mon')) end
+  from public.tenants t
+  join public.properties p on p.id = t.property_id
+  cross join lateral (
+    select coalesce(sum(amount - amount_paid), 0) as amount, min(due_date) as since
+    from public.payments where tenant_id = t.id and status = 'pending' and due_date < today
+  ) o
+  cross join lateral (
+    select floor(extract(epoch from now() - public.rent_ends_at(t.lease_end, t.rent_clock)) / 86400)::int as debt
+  ) d
+  where t.property_id is not null
+    and t.user_id is not null
+    and (o.amount > 0 or d.debt >= 1)
+    and not exists (select 1 from public.cash_payments c where c.tenant_id = t.id and c.status = 'pending')
+    and not exists (
+      select 1 from public.notifications x
+      where x.tenant_id = t.id and x.type = 'rent_due' and x.created_at > now() - interval '71 hours'
+    );
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.send_overdue_reminders() from public, anon, authenticated;
+
+-- ── 3 + 4. Rental time ending: 3 days before, the day before, and on the day while it has not ended yet ──
+create or replace function public.send_lease_reminders() returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  today date := public.kampala_today();
+  n integer;
+begin
+  insert into public.notifications (landlord_id, tenant_id, type, title, body, dedupe_key)
+  select t.landlord_id, t.id, 'reminder', 'Rental time',
+    case d.days_left
+      when 0 then format('Your paid rental time for %s ends today. Pay now to continue: your next month runs on from today.', p.name)
+      when 1 then format('Your paid rental time for %s ends tomorrow, %s. Pay before then to continue without a gap.', p.name, to_char(t.lease_end, 'FMDD Mon YYYY'))
+      else format('Your paid rental time for %s ends in 3 days, on %s. Recharge any time: the new month is added on top.', p.name, to_char(t.lease_end, 'FMDD Mon YYYY'))
+    end,
+    format('lease_end:%s:%s', t.id, today)
+  from public.tenants t
+  join public.properties p on p.id = t.property_id
+  cross join lateral (select (t.lease_end - today) as days_left) d
+  where t.property_id is not null
+    and t.user_id is not null
+    and t.lease_end is not null
+    and d.days_left in (0, 1, 3)
+    and (d.days_left > 0 or public.rent_ends_at(t.lease_end, t.rent_clock) > now())
+    and not exists (select 1 from public.cash_payments c where c.tenant_id = t.id and c.status = 'pending')
+  on conflict (dedupe_key) do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.send_lease_reminders() from public, anon, authenticated;
+
+-- ── 5. Agreement reminders: daytime only, current tenants only ──
+create or replace function public.agreement_reminders() returns int
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  a record;
+  v_left int;
+  v_key text;
+  v_n int := 0;
+  v_today date := (now() at time zone 'Africa/Kampala')::date;
+  v_hour int := extract(hour from now() at time zone 'Africa/Kampala');
+begin
+  if v_hour < 8 or v_hour >= 20 then return 0; end if;
+  for a in
+    select g.*, t.full_name as tenant_name
+    from public.tenant_agreements g join public.tenants t on t.id = g.tenant_id
+    where g.ends_on is not null and g.ends_on between v_today and v_today + 30
+      and t.property_id is not null
+  loop
+    v_left := a.ends_on - v_today;
+    v_key := case when v_left = 0 then '0' when v_left <= 1 then '1' when v_left <= 7 then '7' else '30' end;
+    continue when v_key = any (a.reminders_sent);
+    update public.tenant_agreements set reminders_sent = array(select distinct unnest(reminders_sent || v_key)) where id = a.id;
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (a.landlord_id, 'reminder',
+            case when v_left = 0 then format('%s''s agreement ends today', a.tenant_name)
+                 else format('%s''s agreement ends in %s day%s', a.tenant_name, v_left, case when v_left = 1 then '' else 's' end) end,
+            format('The tenancy agreement ends on %s. Renew it or plan the move-out.', to_char(a.ends_on, 'DD Mon YYYY')),
+            '/landlord/tenants/' || a.tenant_id);
+    insert into public.notifications (landlord_id, tenant_id, type, title, body)
+    values (a.landlord_id, a.tenant_id, 'reminder', 'Tenancy agreement',
+            case when v_left = 0 then 'Your tenancy agreement ends today. Talk to your landlord about renewing it.'
+                 else format('Your tenancy agreement ends on %s (in %s day%s). Talk to your landlord about renewing it.',
+                             to_char(a.ends_on, 'DD Mon YYYY'), v_left, case when v_left = 1 then '' else 's' end) end);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+revoke execute on function public.agreement_reminders() from public, anon, authenticated;
+grant execute on function public.agreement_reminders() to service_role;
+
+-- ── 6. NEW: landlord reminded about payment requests waiting more than 24 hours (once a day, daytime) ──
+create or replace function public.remind_pending_payments() returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_hour integer := extract(hour from now() at time zone 'Africa/Kampala');
+  n integer;
+begin
+  if v_hour < 8 or v_hour >= 20 then return 0; end if;
+
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  select w.landlord_id, 'cash', 'Payments waiting for you',
+    format('%s payment request%s from your tenants %s waiting (%s in total, the oldest since %s). Check your phone, then confirm or reject %s.',
+      w.n, case when w.n = 1 then '' else 's' end, case when w.n = 1 then 'is' else 'are' end,
+      public.ugx(w.total), to_char(w.oldest at time zone 'Africa/Kampala', 'FMDD Mon'),
+      case when w.n = 1 then 'it' else 'them' end),
+    '/landlord/payments'
+  from (
+    select c.landlord_id, count(*)::int as n, sum(c.amount)::bigint as total, min(c.created_at) as oldest
+    from public.cash_payments c
+    where c.status = 'pending' and c.submitted_role = 'tenant'
+    group by c.landlord_id
+    having min(c.created_at) < now() - interval '24 hours'
+  ) w
+  where not exists (
+    select 1 from public.staff_notifications x
+    where x.user_id = w.landlord_id and x.title = 'Payments waiting for you' and x.created_at > now() - interval '23 hours'
+  );
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.remind_pending_payments() from public, anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobid) from cron.job where jobname = 'renta-pending-payments';
+    perform cron.schedule('renta-pending-payments', '30 * * * *', 'select public.remind_pending_payments()');
+  end if;
+exception when others then null;
+end $$;
+
+-- ────────────── 68_bank_preferred_30day.sql ──────────────
+
+-- 68 · bank payments · preferred way to pay · 30-day months everywhere · yearly price = 12 months − 10% · debt days on
+--      receipts (safe to run again; no data is deleted)
+--
+--  1. Subscriptions: the main admin types only the MONTHLY price. The yearly price is always 12 × monthly − 10%,
+--     worked out here (whatever the browser sends). A month is 30 days, so a year is 12 × 30 = 360 days.
+--  2. Bank: a landlord can add ONE bank account (landlord_pay_accounts.network = 'bank': bank name, account name and
+--     number). A tenant who paid by bank submits it with what the landlord needs to check it: the bank they paid
+--     from, the name on that account, the transaction / deposit slip reference and the date. It waits for the
+--     landlord exactly like mobile money (cash_payments.method = 'bank'), then counts as "Bank transfer".
+--  3. Preferred way to pay (profiles.preferred_payment: mobile_money | bank | cash), chosen when the tenant first
+--     opens the app, shown on their profile, changeable; the Pay page opens on it.
+--  4. Confirming a payment keeps its debt days and the days it added (cash_payments.debt_days / days_added) so the
+--     receipt can show them. "Months paid ahead" counts 30-day months.
+
+-- ── 1. Subscriptions ──
+create or replace function public.subscription_days(p_months int) returns int
+language sql immutable set search_path = '' as $$
+  select 30 * greatest(coalesce(p_months, 1), 1);
+$$;
+
+create or replace function public.yearly_price(p_monthly bigint) returns bigint
+language sql immutable set search_path = '' as $$
+  select round(coalesce(p_monthly, 0) * 12 * 0.9)::bigint;
+$$;
+revoke execute on function public.yearly_price(bigint) from public, anon;
+grant execute on function public.yearly_price(bigint) to authenticated, service_role;
+
+update public.billing_settings
+set small_yearly = public.yearly_price(small_monthly), big_yearly = public.yearly_price(big_monthly),
+    yearly_price = public.yearly_price(small_monthly)
+where id = 1 and (small_yearly <> public.yearly_price(small_monthly) or big_yearly <> public.yearly_price(big_monthly));
+
+create or replace function public.admin_save_billing_settings(
+  p_small_monthly bigint, p_small_yearly bigint, p_big_monthly bigint, p_big_yearly bigint,
+  p_small_max_units int, p_trial_days int,
+  p_mtn_phone text, p_mtn_name text, p_airtel_phone text, p_airtel_name text
+) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform public.admin_require();
+  if least(p_small_monthly, p_big_monthly) is null or least(p_small_monthly, p_big_monthly) < 500 then
+    raise exception 'Every monthly price must be at least UGX 500.';
+  end if;
+  if p_small_max_units is null or p_small_max_units < 1 or p_small_max_units > 10000 then raise exception 'Enter how many houses and rooms Small scale covers.'; end if;
+  if p_trial_days is null or p_trial_days < 0 or p_trial_days > 365 then raise exception 'The free trial must be 0 to 365 days.'; end if;
+  if nullif(trim(p_mtn_phone), '') is not null and length(trim(coalesce(p_mtn_name, ''))) < 3 then
+    raise exception 'Enter the name MTN shows for that number.';
+  end if;
+  if nullif(trim(p_airtel_phone), '') is not null and length(trim(coalesce(p_airtel_name, ''))) < 3 then
+    raise exception 'Enter the name Airtel shows for that number.';
+  end if;
+  -- p_small_yearly / p_big_yearly are ignored: the yearly price is always 12 months less 10%
+  update public.billing_settings
+  set small_monthly = p_small_monthly, small_yearly = public.yearly_price(p_small_monthly),
+      big_monthly = p_big_monthly, big_yearly = public.yearly_price(p_big_monthly),
+      small_max_units = p_small_max_units, trial_days = p_trial_days,
+      monthly_price = p_small_monthly, yearly_price = public.yearly_price(p_small_monthly),
+      mtn_phone = nullif(trim(p_mtn_phone), ''), mtn_name = nullif(upper(trim(p_mtn_name)), ''),
+      airtel_phone = nullif(trim(p_airtel_phone), ''), airtel_name = nullif(upper(trim(p_airtel_name)), ''),
+      updated_at = now()
+  where id = 1;
+  perform public.admin_log('billing.settings', 'billing', null,
+    format('Subscription prices: small %s / month (%s / year), up to %s units; big %s / month (%s / year). Yearly = 12 months less 10%%',
+      public.ugx(p_small_monthly), public.ugx(public.yearly_price(p_small_monthly)), p_small_max_units,
+      public.ugx(p_big_monthly), public.ugx(public.yearly_price(p_big_monthly))));
+end $$;
+revoke execute on function public.admin_save_billing_settings(bigint, bigint, bigint, bigint, int, int, text, text, text, text) from public, anon;
+grant execute on function public.admin_save_billing_settings(bigint, bigint, bigint, bigint, int, int, text, text, text, text) to authenticated;
+
+-- ── 2. Bank: the landlord's account ──
+alter table public.landlord_pay_accounts add column if not exists bank_name text;
+alter table public.landlord_pay_accounts drop constraint if exists landlord_pay_accounts_network_check;
+alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check check (network in ('mtn', 'airtel', 'bank'));
+alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_phone_length;
+alter table public.landlord_pay_accounts add constraint pay_accounts_phone_length check (char_length(phone) between 5 and 34) not valid;
+alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_bank_name;
+alter table public.landlord_pay_accounts add constraint pay_accounts_bank_name
+  check (network <> 'bank' or char_length(trim(coalesce(bank_name, ''))) between 2 and 80) not valid;
+
+-- ── 2. Bank: what the tenant gives so the landlord can check it ──
+alter table public.cash_payments add column if not exists payer_bank text;
+alter table public.cash_payments add column if not exists txn_ref text;
+alter table public.cash_payments add column if not exists debt_days int;
+alter table public.cash_payments add column if not exists days_added int;
+alter table public.cash_payments drop constraint if exists cash_payments_method_check;
+alter table public.cash_payments add constraint cash_payments_method_check check (method in ('cash', 'mobile_money', 'bank'));
+
+-- ── 3. Preferred way to pay ──
+alter table public.profiles add column if not exists preferred_payment text;
+alter table public.profiles drop constraint if exists profiles_preferred_payment_check;
+alter table public.profiles add constraint profiles_preferred_payment_check
+  check (preferred_payment is null or preferred_payment in ('mobile_money', 'bank', 'cash'));
+
+create or replace function public.set_preferred_payment(p_method text) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Please sign in first.'; end if;
+  if p_method not in ('mobile_money', 'bank', 'cash') then raise exception 'Choose mobile money, bank or cash.'; end if;
+  update public.profiles set preferred_payment = p_method where id = auth.uid();
+end $$;
+revoke execute on function public.set_preferred_payment(text) from public, anon;
+grant execute on function public.set_preferred_payment(text) to authenticated;
+
+-- A word for each way of paying, used in messages
+create or replace function public.method_word(p_method text) returns text
+language sql immutable set search_path = '' as $$
+  select case p_method when 'mobile_money' then 'mobile money' when 'bank' then 'bank' else 'cash' end;
+$$;
+
+-- ── Submit a payment: cash, mobile money or bank ──
+create or replace function public.submit_payment(
+  p_tenant_id uuid,
+  p_amount bigint,
+  p_paid_on date default null,
+  p_note text default null,
+  p_method text default 'cash',
+  p_network text default null
+) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  v_role text;
+  v_tenant record;
+  v_house text;
+  v_rent bigint;
+  v_outstanding bigint;
+  v_pending bigint;
+  v_paid_on date := coalesce(p_paid_on, public.kampala_today());
+  v_method text := coalesce(nullif(p_method, ''), 'cash');
+  v_network text := nullif(lower(p_network), '');
+  v_net_label text;
+  v_note text := nullif(trim(p_note), '');
+  v_id uuid;
+begin
+  if v_method not in ('cash', 'mobile_money', 'bank') then raise exception 'Choose cash, mobile money or bank.'; end if;
+  if v_method = 'mobile_money' and v_network is not null and v_network not in ('mtn', 'airtel') then
+    raise exception 'Choose MTN or Airtel.';
+  end if;
+  if v_method <> 'mobile_money' then v_network := null; end if;
+  v_net_label := case v_network when 'mtn' then 'MTN' when 'airtel' then 'Airtel' end;
+
+  select role into v_role from public.profiles where id = me;
+  if v_role = 'tenant' then
+    select * into v_tenant from public.tenants where id = coalesce(p_tenant_id, public.my_tenant_id()) and user_id = me;
+    if not found or v_tenant.property_id is null then raise exception 'You are not connected to a house.'; end if;
+    if (select count(*) from public.cash_payments where tenant_id = v_tenant.id and status = 'pending') >= 3 then
+      raise exception 'You already have payments waiting for your landlord. Wait for them to be checked first.';
+    end if;
+    if v_method = 'mobile_money' and not exists (
+      select 1 from public.landlord_pay_accounts where landlord_id = v_tenant.landlord_id and network = v_network
+    ) then
+      raise exception 'Your landlord has not added a number for this network.';
+    end if;
+    if v_method = 'bank' and not exists (
+      select 1 from public.landlord_pay_accounts where landlord_id = v_tenant.landlord_id and network = 'bank'
+    ) then
+      raise exception 'Your landlord has not added a bank account.';
+    end if;
+    if v_method in ('mobile_money', 'bank') and coalesce(length(v_note), 0) < 5 then
+      raise exception 'Enter the details of the account you paid from.';
+    end if;
+  elsif public.is_landlord() then
+    select * into v_tenant from public.tenants where id = p_tenant_id and landlord_id = me;
+    if not found then raise exception 'Tenant not found.'; end if;
+    if v_tenant.property_id is null then raise exception 'This tenant no longer rents from you.'; end if;
+    v_role := 'landlord';
+  else
+    raise exception 'Only tenants and landlords can record payments.';
+  end if;
+
+  if p_amount is null or p_amount <= 0 then raise exception 'Enter an amount greater than zero.'; end if;
+  if v_paid_on > public.kampala_today() then raise exception 'The payment date cannot be in the future.'; end if;
+  if v_paid_on < public.kampala_today() - 366 then raise exception 'The payment date is more than a year ago.'; end if;
+
+  select name, rent into v_house, v_rent from public.properties where id = v_tenant.property_id;
+  v_outstanding := public.tenant_outstanding(v_tenant.id);
+  select coalesce(sum(amount), 0) into v_pending from public.cash_payments where tenant_id = v_tenant.id and status = 'pending';
+
+  if p_amount + v_pending > v_outstanding then
+    if coalesce(v_rent, 0) <= 0 then
+      raise exception 'This house has no monthly rent set, so money beyond what is owed cannot be recorded.';
+    end if;
+    if p_amount + v_pending - v_outstanding > v_rent * 24 then
+      raise exception '%', format('That pays more than 2 years ahead (rent is %s a month).', public.ugx(v_rent));
+    end if;
+  end if;
+
+  insert into public.cash_payments (tenant_id, landlord_id, amount, paid_on, note, submitted_by, submitted_role, method, network)
+  values (v_tenant.id, v_tenant.landlord_id, p_amount, v_paid_on, v_note, me, v_role, v_method, v_network)
+  returning id into v_id;
+
+  if v_role = 'tenant' then
+    if v_method = 'mobile_money' then
+      insert into public.staff_notifications (user_id, type, title, body, url)
+      values (v_tenant.landlord_id, 'cash', 'Mobile money to confirm',
+        format('%s says they sent you %s on %s%s. %s. Check your phone, then confirm it.',
+          v_tenant.full_name, public.ugx(p_amount), coalesce(v_net_label, 'mobile money'),
+          coalesce(' (' || v_house || ')', ''), coalesce(v_note, 'No sender details given')),
+        '/landlord/payments');
+    elsif v_method = 'bank' then
+      insert into public.staff_notifications (user_id, type, title, body, url)
+      values (v_tenant.landlord_id, 'cash', 'Bank payment to confirm',
+        format('%s says they paid %s into your bank account on %s%s. %s. Check your bank statement, then confirm it.',
+          v_tenant.full_name, public.ugx(p_amount), to_char(v_paid_on, 'FMDD Mon YYYY'),
+          coalesce(' (' || v_house || ')', ''), v_note),
+        '/landlord/payments');
+    else
+      insert into public.staff_notifications (user_id, type, title, body, url)
+      values (v_tenant.landlord_id, 'cash', 'Cash payment to confirm',
+        format('%s says they paid you %s in cash on %s%s. Please confirm the amount you received.',
+          v_tenant.full_name, public.ugx(p_amount), to_char(v_paid_on, 'FMDD Mon YYYY'), coalesce(' for ' || v_house, '')),
+        '/landlord/payments');
+    end if;
+    insert into public.notifications (landlord_id, tenant_id, type, title, body)
+    values (v_tenant.landlord_id, v_tenant.id, 'payment', 'Payment request sent',
+      format('Your %s payment of %s was sent to your landlord for confirmation. It is added to your rent as soon as they confirm it.',
+        case when v_method = 'mobile_money' then coalesce(v_net_label, 'mobile money') else public.method_word(v_method) end, public.ugx(p_amount)));
+  else
+    perform public.confirm_cash_payment(v_id, null); -- the landlord received it: it counts now
+  end if;
+
+  return v_id;
+end $$;
+revoke execute on function public.submit_payment(uuid, bigint, date, text, text, text) from public, anon;
+grant execute on function public.submit_payment(uuid, bigint, date, text, text, text) to authenticated;
+
+-- ── Tenant: a bank payment, with what the landlord needs to check it (typed by the tenant, not verified) ──
+create or replace function public.submit_bank_payment(
+  p_amount bigint,
+  p_paid_on date,
+  p_payer_bank text,
+  p_payer_name text,
+  p_reference text
+) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_bank text := nullif(left(regexp_replace(trim(coalesce(p_payer_bank, '')), '\s+', ' ', 'g'), 80), '');
+  v_name text := nullif(left(upper(regexp_replace(trim(coalesce(p_payer_name, '')), '\s+', ' ', 'g')), 80), '');
+  v_ref text := nullif(left(upper(regexp_replace(trim(coalesce(p_reference, '')), '\s+', ' ', 'g')), 60), '');
+  v_id uuid;
+begin
+  if not exists (select 1 from public.profiles where id = auth.uid() and role = 'tenant') then
+    raise exception 'Only tenants can submit a bank payment here.';
+  end if;
+  if v_bank is null or length(v_bank) < 2 then raise exception 'Enter the bank you paid from.'; end if;
+  if v_name is null or (select count(*) from unnest(string_to_array(v_name, ' ')) w where length(w) >= 2) < 2 then
+    raise exception 'Enter the name on the account you paid from (at least two names).';
+  end if;
+  if v_ref is null or length(v_ref) < 4 then
+    raise exception 'Enter the transaction or deposit slip reference (at least 4 characters).';
+  end if;
+  if exists (select 1 from public.cash_payments where method = 'bank' and upper(txn_ref) = v_ref and status in ('pending', 'confirmed')) then
+    raise exception 'A payment with this reference has already been submitted.';
+  end if;
+
+  v_id := public.submit_payment(
+    null, p_amount, p_paid_on,
+    format('Paid from %s, account name %s, reference %s (given by the tenant, not checked)', v_bank, v_name, v_ref),
+    'bank', null);
+  update public.cash_payments set payer_bank = v_bank, payer_name = v_name, txn_ref = v_ref where id = v_id;
+  return v_id;
+end $$;
+revoke execute on function public.submit_bank_payment(bigint, date, text, text, text) from public, anon;
+grant execute on function public.submit_bank_payment(bigint, date, text, text, text) to authenticated;
+
+-- ── Confirm (as in 63): bank label, 30-day months ahead, debt days kept for the receipt ──
+create or replace function public.confirm_cash_payment(p_id uuid, p_amount bigint default null) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  c public.cash_payments;
+  v_reviewer text;
+  v_amount bigint;
+  v_left bigint;
+  v_take bigint;
+  v_completed text[] := '{}';
+  v_ahead int := 0;
+  v_balance_after bigint;
+  v_tenant record;
+  v_rent bigint;
+  v_period text;
+  v_charge uuid;
+  v_label text;
+  v_paid_at timestamptz;
+  v_old_end date;
+  v_new_end date;
+  v_debt int := 0;
+  v_given int := 0;
+  v_added int := 0;
+  v_days int;
+  v_day date;
+  v_ends timestamptz;
+  r record;
+begin
+  select * into c from public.cash_payments where id = p_id for update;
+  if not found then raise exception 'Payment not found.'; end if;
+  if c.status <> 'pending' then raise exception 'This payment has already been %.', c.status; end if;
+  v_reviewer := public.can_review_cash(c);
+
+  v_amount := coalesce(p_amount, c.amount);
+  if v_amount <= 0 then raise exception 'Enter an amount greater than zero.'; end if;
+  -- Saved on the receipt and the rent month: "MTN Mobile Money", "Airtel Money", "Bank transfer" or "Cash"
+  v_label := case
+    when c.method = 'mobile_money' then case c.network when 'mtn' then 'MTN Mobile Money' when 'airtel' then 'Airtel Money' else 'Mobile money' end
+    when c.method = 'bank' then 'Bank transfer'
+    else 'Cash' end;
+  v_paid_at := c.paid_on::timestamptz + interval '12 hours';
+
+  select * into v_tenant from public.tenants where id = c.tenant_id;
+  select rent into v_rent from public.properties where id = v_tenant.property_id;
+  if v_amount > public.tenant_outstanding(c.tenant_id) then
+    if v_tenant.property_id is null or coalesce(v_rent, 0) <= 0 then
+      raise exception 'That is more than the unpaid rent of %, and there is no monthly rent to pay ahead.', public.ugx(public.tenant_outstanding(c.tenant_id));
+    end if;
+    if v_amount - public.tenant_outstanding(c.tenant_id) > v_rent * 24 then
+      raise exception 'That pays more than 2 years ahead.';
+    end if;
+  end if;
+
+  v_old_end := v_tenant.lease_end;
+  v_day := case when v_old_end is null and c.submitted_role = 'tenant' then public.kampala_today() else c.paid_on end;
+  v_ends := public.rent_ends_at(v_tenant.lease_end, v_tenant.rent_clock);
+  if v_old_end is null and v_tenant.property_id is not null then
+    update public.tenants set lease_start = v_day where id = c.tenant_id;
+  end if;
+
+  v_left := v_amount;
+
+  -- 1. Unpaid rent, oldest first
+  for r in
+    select * from public.payments
+    where tenant_id = c.tenant_id and status = 'pending'
+    order by due_date, period
+    for update
+  loop
+    exit when v_left <= 0;
+    v_take := least(v_left, r.amount - r.amount_paid);
+    v_left := v_left - v_take;
+
+    insert into public.payment_receipts (payment_id, tenant_id, landlord_id, amount, method, reference, note, received_at, recorded_by)
+    values (r.id, c.tenant_id, c.landlord_id, v_take, v_label, c.txn_ref, c.note, v_paid_at, me);
+
+    update public.payments
+    set amount_paid = amount_paid + v_take,
+        status = case when amount_paid + v_take >= amount then 'paid' else 'pending' end,
+        paid_at = case when amount_paid + v_take >= amount then v_paid_at else paid_at end,
+        method = v_label
+    where id = r.id;
+
+    if r.amount_paid + v_take >= r.amount then
+      v_completed := v_completed || to_char(to_date(r.period || '-01', 'YYYY-MM-DD'), 'FMMonth YYYY');
+    end if;
+  end loop;
+
+  -- 2. Whatever is left pays the next months ahead
+  while v_left > 0 loop
+    v_period := public.next_rent_period(c.tenant_id);
+    v_take := least(v_left, v_rent);
+
+    insert into public.payments (landlord_id, tenant_id, property_id, period, amount, amount_paid, due_date, status, paid_at, method)
+    values (
+      c.landlord_id, c.tenant_id, v_tenant.property_id, v_period, v_rent, v_take,
+      to_date(v_period || '-05', 'YYYY-MM-DD'),
+      case when v_take >= v_rent then 'paid' else 'pending' end,
+      case when v_take >= v_rent then v_paid_at end,
+      v_label)
+    returning id into v_charge;
+
+    insert into public.payment_receipts (payment_id, tenant_id, landlord_id, amount, method, reference, note, received_at, recorded_by)
+    values (v_charge, c.tenant_id, c.landlord_id, v_take, v_label, c.txn_ref, c.note, v_paid_at, me);
+
+    if v_take >= v_rent then
+      v_completed := v_completed || to_char(to_date(v_period || '-01', 'YYYY-MM-DD'), 'FMMonth YYYY');
+    end if;
+    v_left := v_left - v_take;
+  end loop;
+
+  v_balance_after := public.tenant_outstanding(c.tenant_id);
+  select lease_end into v_new_end from public.tenants where id = c.tenant_id;
+  -- Debt days: whole 24 hours since the exact end
+  if v_ends is not null then
+    v_debt := greatest(0, floor(extract(epoch from (
+      case when c.paid_on >= public.kampala_today() then now()
+           else (c.paid_on + coalesce(v_tenant.rent_clock, time '24:00')) at time zone 'Africa/Kampala' end - v_ends)) / 86400)::int);
+  end if;
+  -- Every day this payment gave runs on from the old end: the debt days first, then what is left is added
+  if v_old_end is not null and v_new_end is not null then
+    v_given := v_new_end - v_old_end;
+    v_added := greatest(0, v_given - v_debt);
+  elsif v_new_end is not null then
+    v_given := v_new_end - v_day;
+    v_added := v_given;
+  end if;
+  if v_new_end is not null then
+    v_days := v_new_end - greatest(v_day, coalesce(v_old_end, v_day));
+    -- Whole 30-day months paid beyond the month running today
+    if v_new_end is distinct from v_old_end then
+      v_ahead := greatest(0, floor((v_new_end - public.kampala_today()) / 30.0)::int);
+    end if;
+  end if;
+
+  update public.cash_payments
+  set status = 'confirmed', confirmed_amount = v_amount, reviewed_by = me, reviewed_role = v_reviewer, reviewed_at = now(),
+      debt_days = case when v_new_end is distinct from v_old_end then least(v_debt, v_given) else 0 end,
+      days_added = v_added
+  where id = c.id;
+
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (c.landlord_id, c.tenant_id, 'payment', 'Payment confirmation',
+    format('Your %s payment of %s made on %s has been successfully received and confirmed by %s%s.%s%s%s %s',
+      public.method_word(c.method),
+      public.ugx(v_amount),
+      to_char(c.paid_on, 'FMDD Mon YYYY'),
+      case when v_reviewer = 'superadmin' then 'Renta UG' else 'your landlord' end,
+      case when v_amount <> c.amount then format(' (you reported %s)', public.ugx(c.amount)) else '' end,
+      case when v_debt > 0 and v_new_end is distinct from v_old_end then
+        case when v_given >= v_debt then
+          format(' Your %s debt day%s %s been paid for first, so %s.',
+            v_debt, case when v_debt = 1 then '' else 's' end, case when v_debt = 1 then 'has' else 'have' end,
+            case when v_added = 0 then 'no more days were added to your rental time'
+                 else format('the remaining %s day%s %s added to your rental time',
+                   v_added, case when v_added = 1 then '' else 's' end, case when v_added = 1 then 'was' else 'were' end) end)
+        else format(' It paid %s of your %s debt days, so you are still %s day%s behind.',
+          v_given, v_debt, v_debt - v_given, case when v_debt - v_given = 1 then '' else 's' end)
+        end
+      else '' end,
+      case when v_new_end is not null and v_new_end is distinct from v_old_end
+        then format(' Your rent now runs to %s.', to_char(v_new_end, 'FMDD Mon YYYY')) else '' end,
+      case when v_ahead > 0 then format(' That includes %s month%s paid ahead.', v_ahead, case when v_ahead = 1 then '' else 's' end) else '' end,
+      case when v_balance_after = 0 then 'You have no outstanding balance. Thank you.'
+           else format('Outstanding balance: %s.', public.ugx(v_balance_after)) end));
+
+  return json_build_object(
+    'applied', v_amount, 'balance_after', v_balance_after, 'completed', array_to_json(v_completed),
+    'months_ahead', v_ahead, 'debt_days', v_debt, 'days_given', v_given, 'days_added', v_added,
+    'paid_to', v_new_end, 'days', v_days);
+end $$;
+revoke execute on function public.confirm_cash_payment(uuid, bigint) from public, anon;
+grant execute on function public.confirm_cash_payment(uuid, bigint) to authenticated;
+
+-- ── Reject: the right word for bank ──
+create or replace function public.reject_cash_payment(p_id uuid, p_reason text default null) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  c public.cash_payments;
+  v_reviewer text;
+  v_reason text := nullif(trim(p_reason), '');
+begin
+  select * into c from public.cash_payments where id = p_id for update;
+  if not found then raise exception 'Payment not found.'; end if;
+  if c.status <> 'pending' then raise exception 'This payment has already been %.', c.status; end if;
+  v_reviewer := public.can_review_cash(c);
+
+  update public.cash_payments
+  set status = 'rejected', reject_reason = v_reason, reviewed_by = me, reviewed_role = v_reviewer, reviewed_at = now()
+  where id = c.id;
+
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (c.landlord_id, c.tenant_id, 'payment', 'Payment not confirmed',
+    format('Your %s payment of %s from %s could not be confirmed by your landlord%s. Please contact them.',
+      public.method_word(c.method), public.ugx(c.amount), to_char(c.paid_on, 'FMDD Mon YYYY'), coalesce(': ' || v_reason, '')));
+end $$;
+revoke execute on function public.reject_cash_payment(uuid, text) from public, anon;
+grant execute on function public.reject_cash_payment(uuid, text) to authenticated;
+
+-- ── Cancel a request (as in 67): the right word for bank ──
+create or replace function public.cancel_payment_request(p_id uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  c public.cash_payments%rowtype;
+  v_name text;
+begin
+  select * into c from public.cash_payments
+  where id = p_id and tenant_id = public.my_tenant_id() and submitted_role = 'tenant'
+  for update;
+  if not found then raise exception 'That payment request was not found.'; end if;
+  if c.status <> 'pending' then
+    raise exception 'This payment is already %, so it can no longer be cancelled.', c.status;
+  end if;
+
+  update public.cash_payments set status = 'cancelled', reviewed_at = now() where id = c.id;
+
+  select full_name into v_name from public.tenants where id = c.tenant_id;
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (c.landlord_id, 'cash', 'Payment request cancelled',
+    format('%s cancelled their %s payment request of %s. There is nothing to confirm.',
+      coalesce(v_name, 'A tenant'), public.method_word(c.method), public.ugx(c.amount)),
+    '/landlord/payments');
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (c.landlord_id, c.tenant_id, 'general', 'Payment request cancelled',
+    format('You cancelled your %s payment request of %s. Nothing was added to your rent.', public.method_word(c.method), public.ugx(c.amount)));
+end $$;
+revoke execute on function public.cancel_payment_request(uuid) from public, anon;
+grant execute on function public.cancel_payment_request(uuid) to authenticated;
+
+-- ────────────── 69_second_bank.sql ──────────────
+
+-- 69 · a landlord can add up to TWO bank accounts (safe to run again; no data is deleted)
+--
+--  Bank accounts are optional: none, one or two. The first is landlord_pay_accounts.network = 'bank', the second
+--  network = 'bank2'. The app keeps 'bank' filled first (removing the first moves the second into its place), so
+--  submit_payment's check for a 'bank' account still means "the landlord has a bank account".
+
+alter table public.landlord_pay_accounts drop constraint if exists landlord_pay_accounts_network_check;
+alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check check (network in ('mtn', 'airtel', 'bank', 'bank2'));
+alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_bank_name;
+alter table public.landlord_pay_accounts add constraint pay_accounts_bank_name
+  check (network not in ('bank', 'bank2') or char_length(trim(coalesce(bank_name, ''))) between 2 and 80) not valid;
+
+-- A second account left on its own (e.g. the first removed outside the app) becomes the first
+update public.landlord_pay_accounts b set network = 'bank'
+where b.network = 'bank2'
+  and not exists (select 1 from public.landlord_pay_accounts a where a.landlord_id = b.landlord_id and a.network = 'bank');
+
+-- ────────────── 70_room_codes.sql ──────────────
+
+-- 70 · room codes: each house and room can have its own 8-digit code and QR code (a sticker), given by the main admin
+--      (safe to run again; no data is deleted)
+--
+--  • properties.room_code   8 digits, never starting with 0. The QR sticker on the wall opens https://<site>/r/<room_code>.
+--  • Only the MAIN ADMIN gives them: blank QR stickers are printed in batches, then each one is scanned and given a room
+--    (database/71). After that nobody can change it from the app, not a landlord and not the main admin directly.
+--  • Replacing a sticker needs a 20-digit code that the server emails to the owner (server/roomCodes.js). Only with it
+--    does the server call admin_release_room_code (database/71); the old sticker then stops working.
+--  • Someone moving in scans it (or types the code): a welcome page for that room, then sign up, and the new account
+--    is put in the room straight away (claim_room). No connection code from the landlord is needed.
+--  • It works only while the room has no registered tenant. Once a tenant has an account there, nobody else can use it
+--    until that tenancy ends (the room is free again).
+--  • A room the landlord already gave a tenant (added without an account yet): only an account with the SAME email the
+--    landlord saved can take it.
+--  • Wrong codes are counted (login_failures, database/44): 8 wrong ones in a row lock that account out for 15 minutes.
+--    Opening the welcome page without an account goes through the server, which limits wrong codes per connection.
+--  • A website visit that came from a room's QR code is marked (site_visits.via = 'qr') on Downloads & visits.
+
+alter table public.properties add column if not exists room_code text;
+alter table public.properties add column if not exists room_code_at timestamptz; -- when its current code was made
+create unique index if not exists properties_room_code_key on public.properties (room_code) where room_code is not null;
+do $$ begin
+  alter table public.properties add constraint properties_room_code_check check (room_code is null or room_code ~ '^[1-9][0-9]{7}$');
+exception when duplicate_object then null; end $$;
+
+-- A code can only be written by admin_set_sticker / admin_change_room_code (database/71: they switch renta.room_code on
+-- for their own update). Anything else (a browser, a landlord, the server writing the table) keeps the code as it was.
+create or replace function public.keep_room_code() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  v_allowed boolean := coalesce(current_setting('renta.room_code', true), '') = 'on';
+begin
+  if tg_op = 'INSERT' then
+    if v_allowed and new.room_code is not null then
+      new.room_code_at := now();
+    else
+      new.room_code := null;
+      new.room_code_at := null;
+    end if;
+  elsif new.room_code is distinct from old.room_code or new.room_code_at is distinct from old.room_code_at then
+    if v_allowed then
+      new.room_code_at := case when new.room_code is null then null when new.room_code is distinct from old.room_code then now() else new.room_code_at end;
+    else
+      new.room_code := old.room_code;
+      new.room_code_at := old.room_code_at;
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists properties_room_code on public.properties;
+create trigger properties_room_code before insert or update on public.properties
+  for each row execute function public.keep_room_code();
+
+-- An earlier draft gave codes to landlords: they can no longer make them
+drop function if exists public.new_room_code_for(uuid);
+
+-- Codes made by that draft: note when (today)
+do $$
+begin
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code_at = now() where room_code is not null and room_code_at is null;
+  perform set_config('renta.room_code', 'off', true);
+end $$;
+
+-- ── Changing a code: 20-digit codes emailed to the owner, kept here (server only; only a hash of each) ──
+create table if not exists public.room_code_changes (
+  property_id uuid primary key references public.properties (id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  requested_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+alter table public.room_code_changes enable row level security; -- no policies: closed to the app
+revoke all on public.room_code_changes from public, anon, authenticated;
+grant all on public.room_code_changes to service_role;
+
+-- ── Tenant (signed in, not renting anywhere): move into the room with this code ──
+-- Answers { status } and never raises for a wrong code, so the wrong-code count is kept:
+--   ok (+ tenant_id, room) | invalid | taken | reserved | already_renting | other_house | locked (+ minutes) | not_tenant
+create or replace function public.claim_room(p_code text) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  v_key text := 'room-user:' || coalesce(auth.uid()::text, '');
+  v_code text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  v_email text;
+  v_lock timestamptz;
+  v_fails int;
+  v_person uuid;
+  v_id uuid;
+  prof record;
+  p record;
+  t record;
+begin
+  if me is null then
+    raise exception 'Please sign in first.';
+  end if;
+  select id, role, email, phone, full_name, active into prof from public.profiles where id = me;
+  if not found or prof.role <> 'tenant' then
+    return json_build_object('status', 'not_tenant');
+  end if;
+  if exists (select 1 from public.tenants where user_id = me and property_id is not null) then
+    return json_build_object('status', 'already_renting');
+  end if;
+
+  select fails, locked_until into v_fails, v_lock from public.login_failures where key = v_key;
+  if v_lock > now() then
+    return json_build_object('status', 'locked', 'minutes', ceil(extract(epoch from v_lock - now()) / 60)::int);
+  end if;
+
+  select pr.id, pr.landlord_id, pr.name, pr.rental_id into p
+  from public.properties pr
+  join public.profiles l on l.id = pr.landlord_id and l.role = 'landlord' and l.active
+  where length(v_code) = 8 and pr.room_code = v_code
+  for update of pr;
+
+  if not found then
+    v_fails := case when v_lock is not null then 0 else coalesce(v_fails, 0) end + 1;
+    insert into public.login_failures (key, fails, locked_until, updated_at)
+    values (v_key, case when v_fails >= 8 then 0 else v_fails end, case when v_fails >= 8 then now() + interval '15 minutes' end, now())
+    on conflict (key) do update set fails = excluded.fails, locked_until = excluded.locked_until, updated_at = now();
+    return json_build_object('status', case when v_fails >= 8 then 'locked' else 'invalid' end, 'minutes', 15);
+  end if;
+
+  v_email := case when prof.email like '%@phone-signin.example.com' then null else lower(btrim(prof.email)) end;
+
+  -- Someone is already in this room
+  select id, user_id, email into t from public.tenants where property_id = p.id order by created_at limit 1 for update;
+  if t.id is not null and t.user_id is not null then
+    return json_build_object('status', 'taken');
+  end if;
+  -- Added by the landlord without an account: only the person the landlord saved (same, verified email)
+  if t.id is not null and (v_email is null or t.email is null or lower(t.email) <> v_email) then
+    return json_build_object('status', 'reserved');
+  end if;
+
+  -- One house or room per person (database/27): checked here without naming anyone
+  if exists (
+    select 1 from public.tenants x
+    where x.property_id is not null
+      and x.id is distinct from t.id
+      and ((v_email is not null and lower(x.email) = v_email)
+        or (public.phone_key(prof.phone) <> '' and public.phone_key(x.phone) = public.phone_key(prof.phone)))
+  ) then
+    return json_build_object('status', 'other_house');
+  end if;
+
+  if t.id is not null then
+    update public.tenants set user_id = null where user_id = me; -- an older stay keeps its history
+    update public.tenants set user_id = me, phone = coalesce(phone, nullif(btrim(prof.phone), '')) where id = t.id;
+    delete from public.login_failures where key = v_key;
+    return json_build_object('status', 'ok', 'tenant_id', t.id, 'room', p.name);
+  end if;
+
+  -- Their earlier stay with the same landlord, if any, so it is the same person in Records
+  select person_id into v_person from public.tenants where user_id = me and landlord_id = p.landlord_id limit 1;
+  update public.tenants set user_id = null where user_id = me;
+
+  insert into public.tenants (landlord_id, person_id, property_id, full_name, email, phone)
+  values (p.landlord_id, v_person, p.id, coalesce(nullif(btrim(prof.full_name), ''), 'Tenant'), v_email, nullif(btrim(prof.phone), ''))
+  returning id into v_id;
+  -- Linking the account here sends the welcome to the tenant and "Tenant connected" to the landlord (database/31)
+  update public.tenants set user_id = me where id = v_id;
+
+  delete from public.login_failures where key = v_key;
+  return json_build_object('status', 'ok', 'tenant_id', v_id, 'room', p.name);
+end $$;
+revoke execute on function public.claim_room(text) from public, anon;
+grant execute on function public.claim_room(text) to authenticated;
+
+-- ── Visits from a room's QR code (builds on 59) ──
+alter table public.site_visits add column if not exists via text;
+do $$ begin
+  alter table public.site_visits add constraint site_visits_via_check check (via is null or via in ('qr'));
+exception when duplicate_object then null; end $$;
+
+-- p_via = 'qr': this visit came from a room's QR code (the welcome page). Already in a visit: that visit is marked.
+drop function if exists public.record_visit(text, text, text, boolean);
+create or replace function public.record_visit(p_visitor text, p_system text, p_device text, p_new boolean, p_via text default null)
+returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_today date := public.kampala_today();
+  v_device text := left(coalesce(p_device, ''), 80);
+  v_via text := case when p_via = 'qr' then 'qr' end;
+  v_user uuid := auth.uid();
+  v_role text;
+  v_last timestamptz;
+  v_new_today boolean;
+begin
+  if p_visitor is null or p_visitor !~ '^[A-Za-z0-9]{16,64}$'
+    or p_system is null or p_system not in ('android', 'ios', 'windows', 'mac', 'other') then
+    return;
+  end if;
+  if v_user is not null then
+    select role into v_role from public.profiles where id = v_user;
+    if v_role = 'superadmin' then return; end if; -- the main admin's own pages are not visits
+  end if;
+
+  select last_visit into v_last from public.site_visitors where visitor = p_visitor for update;
+  if found then
+    -- Still the same visit: only note who signed in, and that it came through a room's QR code
+    if p_new is not true and v_last > now() - interval '12 hours' or v_last > now() - interval '25 minutes' then
+      if v_user is not null or v_via is not null then
+        update public.site_visits v
+        set signed_in_at = case when v_user is not null and v.user_id is distinct from v_user then now() else v.signed_in_at end,
+            user_id = coalesce(v_user, v.user_id),
+            role = case when v_user is not null then v_role else v.role end,
+            via = coalesce(v_via, v.via)
+        where v.id = (select id from public.site_visits where visitor = p_visitor order by at desc, id desc limit 1)
+          and (v.user_id is distinct from coalesce(v_user, v.user_id) or v.via is distinct from coalesce(v_via, v.via));
+      end if;
+      return;
+    end if;
+    update public.site_visitors set last_visit = now(), visits = visits + 1 where visitor = p_visitor;
+    v_new_today := (v_last at time zone 'Africa/Kampala')::date < v_today;
+  else
+    if coalesce((select visitors from public.site_visit_days where day = v_today), 0) >= 50000 then return; end if;
+    insert into public.site_visitors (visitor) values (p_visitor) on conflict do nothing;
+    if not found then return; end if; -- counted by another tab at the same moment
+    v_new_today := true;
+  end if;
+
+  insert into public.site_visit_days as d (day, visits, visitors) values (v_today, 1, v_new_today::int)
+  on conflict (day) do update set visits = d.visits + 1, visitors = d.visitors + excluded.visitors;
+  insert into public.site_visits (visitor, system, device, user_id, role, signed_in_at, via)
+  values (p_visitor, p_system, v_device, v_user, v_role, case when v_user is not null then now() end, v_via);
+  delete from public.site_visits where at < now() - interval '90 days';
+end $$;
+revoke execute on function public.record_visit(text, text, text, boolean, text) from public;
+grant execute on function public.record_visit(text, text, text, boolean, text) to anon, authenticated;
+
+-- Main admin: the numbers (as in 59, plus visits from room QR codes)
+create or replace function public.site_stats() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_today date := public.kampala_today();
+  v_start timestamptz := (v_today::timestamp at time zone 'Africa/Kampala');
+begin
+  if not public.is_superadmin() then raise exception 'Only the main admin can see this.'; end if;
+  return jsonb_build_object(
+    'visits', (select coalesce(sum(visits), 0) from public.site_visit_days),
+    'visitors', (select count(*) from public.site_visitors),
+    'today', (select coalesce(sum(visits), 0) from public.site_visit_days where day = v_today),
+    'todayVisitors', (select coalesce(sum(visitors), 0) from public.site_visit_days where day = v_today),
+    'week', (select coalesce(sum(visits), 0) from public.site_visit_days where day > v_today - 7),
+    'weekVisitors', (select count(*) from public.site_visitors where (last_visit at time zone 'Africa/Kampala')::date > v_today - 7),
+    'month', (select coalesce(sum(visits), 0) from public.site_visit_days where day > v_today - 30),
+    'monthVisitors', (select count(*) from public.site_visitors where (last_visit at time zone 'Africa/Kampala')::date > v_today - 30),
+    'now', (select count(distinct visitor) from public.site_visits where greatest(at, signed_in_at) > now() - interval '5 minutes'),
+    'day', v_today,
+    'days', coalesce((select jsonb_agg(jsonb_build_object('day', day, 'visits', visits, 'visitors', visitors) order by day)
+                      from public.site_visit_days where day > v_today - 14), '[]'),
+    'systems', coalesce((select jsonb_object_agg(system, n) from (
+                  select system, count(*) n from public.site_visits where at > now() - interval '30 days' group by system) x), '{}'),
+    'signedIn', (select count(*) from public.site_visits where at > now() - interval '30 days' and signed_in_at is not null),
+    'signedInToday', (select count(*) from public.site_visits where signed_in_at >= v_start),
+    -- visits that came from a room's QR code (and how many of them signed in), last 30 days and today
+    'qrVisits', (select count(*) from public.site_visits where via = 'qr' and at > now() - interval '30 days'),
+    'qrSignedIn', (select count(*) from public.site_visits where via = 'qr' and at > now() - interval '30 days' and signed_in_at is not null),
+    'qrToday', (select count(*) from public.site_visits where via = 'qr' and at >= v_start),
+    'downloads', (select count(distinct device_id) from public.app_devices),
+    'downloadsToday', (select count(*) from (select device_id from public.app_devices group by device_id having min(first_at) >= v_start) x),
+    'downloadsActive', (select count(distinct device_id) from public.app_devices where last_at > now() - interval '30 days'),
+    'downloadsWebsite', (select count(distinct device_id) from public.app_devices where source = 'website'),
+    'downloadsPlay', (select count(distinct device_id) from public.app_devices where source = 'play'),
+    'downloadsLandlords', (select count(distinct device_id) from public.app_devices where role = 'landlord'),
+    'downloadsTenants', (select count(distinct device_id) from public.app_devices where role = 'tenant'),
+    'installedOnly', (select count(*) from public.web_installs w where w.platform = 'android'
+                      and not exists (select 1 from public.app_devices d where d.device_id = w.device_id)),
+    'ratings', (select count(*) from public.app_ratings),
+    'average', (select round(avg(stars), 1) from public.app_ratings)
+  );
+end $$;
+
+-- Main admin: the proof behind the numbers (as in 59, each visit also says if it came from a room's QR code)
+create or replace function public.site_details() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_superadmin() then raise exception 'Only the main admin can see this.'; end if;
+  return jsonb_build_object(
+    'downloads', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', d.id, 'userId', d.user_id, 'role', d.role, 'source', d.source, 'device', d.device, 'phoneCode', left(d.device_id, 8),
+        'firstAt', d.first_at, 'lastAt', d.last_at, 'name', p.full_name, 'phone', p.phone,
+        'email', case when p.email like '%@phone-signin.example.com' then null else p.email end,
+        'tenantId', (select t.id from public.tenants t where t.user_id = d.user_id order by t.property_id is null limit 1)
+      ) order by d.first_at desc)
+      from (select * from public.app_devices order by first_at desc limit 200) d
+      left join public.profiles p on p.id = d.user_id
+    ), '[]'),
+    'visits', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', v.id, 'at', v.at, 'signedInAt', v.signed_in_at, 'system', v.system, 'device', v.device,
+        'userId', v.user_id, 'role', v.role, 'name', p.full_name, 'via', v.via,
+        'tenantId', (select t.id from public.tenants t where t.user_id = v.user_id order by t.property_id is null limit 1)
+      ) order by v.at desc, v.id desc)
+      from (select * from public.site_visits order by at desc, id desc limit 200) v
+      left join public.profiles p on p.id = v.user_id
+    ), '[]'),
+    'installed', coalesce((
+      select jsonb_agg(jsonb_build_object('code', left(w.device_id, 8), 'at', w.first_seen, 'lastAt', w.last_seen) order by w.first_seen desc)
+      from (select * from public.web_installs w where w.platform = 'android'
+            and not exists (select 1 from public.app_devices d where d.device_id = w.device_id)
+            order by first_seen desc limit 100) w
+    ), '[]')
+  );
+end $$;
+
+revoke execute on function public.site_stats(), public.site_details() from public, anon;
+grant execute on function public.site_stats(), public.site_details() to authenticated;
+
+-- ────────────── 71_room_stickers.sql ──────────────
+
+-- 71 · QR stickers: the main admin prints BLANK QR stickers in batches of 200, then gives each one a room by scanning it
+--      (safe to run again; no data is deleted)
+--
+--  • A batch is made only by the server, after the main admin typed the 10-digit code that was emailed to the owner
+--    (server/roomStickers.js → admin_make_stickers). Its PDF downloads straight away. Each sticker is the QR code,
+--    "Scan to connect to this room" and its own 8-digit code: nothing else is printed on it.
+--  • A blank sticker does nothing yet: scanning it says so. The main admin scans it on the QR stickers page and types
+--    the room's name to pick the room (admin_set_sticker). The room's code becomes the sticker's code and the sticker is
+--    LOCKED to that room: moving it to another room needs the 8-digit code emailed to the owner (database/73). Only a
+--    room without a QR code can get one.
+--  • The landlord sees the room's details (what a tenant sees after scanning) on the room's page and can change them.
+--  • Replacing a room's sticker needs the 20-digit code emailed to the owner (server/roomCodes.js →
+--    admin_release_room_code): the old sticker stops working for good and the room can be given a new blank sticker.
+--  • A sticker whose room is deleted becomes blank again, so it can be given another room.
+
+create table if not exists public.room_sticker_batches (
+  id int generated always as identity primary key,
+  size int not null check (size between 1 and 500),
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.room_stickers (
+  code text primary key check (code ~ '^[1-9][0-9]{7}$'),
+  batch_id int not null references public.room_sticker_batches (id) on delete cascade,
+  seq int not null, -- 1 … 200 in its batch
+  property_id uuid references public.properties (id) on delete set null, -- set = locked to that room
+  assigned_at timestamptz,
+  assigned_by uuid references auth.users (id) on delete set null,
+  retired_at timestamptz, -- replaced: never works again
+  unique (batch_id, seq)
+);
+create unique index if not exists room_stickers_property_key on public.room_stickers (property_id) where property_id is not null;
+create index if not exists room_stickers_batch_idx on public.room_stickers (batch_id, seq);
+
+-- Only the main admin can read them; nobody writes them except the functions below
+alter table public.room_sticker_batches enable row level security;
+alter table public.room_stickers enable row level security;
+drop policy if exists "sticker batches main admin read" on public.room_sticker_batches;
+create policy "sticker batches main admin read" on public.room_sticker_batches for select to authenticated using (public.is_superadmin());
+drop policy if exists "stickers main admin read" on public.room_stickers;
+create policy "stickers main admin read" on public.room_stickers for select to authenticated using (public.is_superadmin());
+revoke all on public.room_sticker_batches, public.room_stickers from public, anon, authenticated;
+grant select on public.room_sticker_batches, public.room_stickers to authenticated;
+grant all on public.room_sticker_batches, public.room_stickers to service_role;
+
+-- Codes of stickers that were deleted (database/72): never given out again, so a deleted sticker that is still
+-- printed somewhere can never start working by chance
+create table if not exists public.room_codes_retired (
+  code text primary key,
+  retired_at timestamptz not null default now()
+);
+alter table public.room_codes_retired enable row level security; -- no policies: closed to the app
+revoke all on public.room_codes_retired from public, anon, authenticated;
+grant all on public.room_codes_retired to service_role;
+
+-- A free 8-digit code: not used by any house, room or sticker, now or before. Only for the functions below.
+create or replace function public.new_room_code() returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  b bytea;
+  c text;
+begin
+  loop
+    b := extensions.gen_random_bytes(4);
+    c := (10000000 + ((get_byte(b, 0)::bigint << 24) | (get_byte(b, 1) << 16) | (get_byte(b, 2) << 8) | get_byte(b, 3)) % 90000000)::text;
+    exit when not exists (select 1 from public.properties where room_code = c)
+          and not exists (select 1 from public.room_stickers where code = c)
+          and not exists (select 1 from public.room_codes_retired where code = c);
+  end loop;
+  return c;
+end $$;
+revoke execute on function public.new_room_code() from public, anon, authenticated;
+
+-- Earlier ways of making codes: replaced by stickers
+drop function if exists public.admin_create_room_codes(uuid);
+drop function if exists public.admin_change_room_code(uuid, uuid);
+
+-- ── Server only, after the right 10-digit code: a batch of blank stickers → { batch, createdAt, codes } ──
+create or replace function public.admin_make_stickers(p_count int, p_actor uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_batch int;
+  v_at timestamptz;
+  v_codes text[] := '{}';
+  c text;
+begin
+  if not exists (select 1 from public.profiles where id = p_actor and role = 'superadmin') then
+    raise exception 'Only the main admin can do this.';
+  end if;
+  if p_count is null or p_count < 1 or p_count > 500 then raise exception 'A batch has 1 to 500 stickers.'; end if;
+  insert into public.room_sticker_batches (size, created_by) values (p_count, p_actor) returning id, created_at into v_batch, v_at;
+  for i in 1 .. p_count loop
+    c := public.new_room_code();
+    insert into public.room_stickers (code, batch_id, seq) values (c, v_batch, i);
+    v_codes := v_codes || c;
+  end loop;
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (p_actor, 'room_stickers.make', 'sticker_batch', null, format('Made batch %s: %s blank QR stickers', v_batch, p_count));
+  return jsonb_build_object('batch', v_batch, 'createdAt', v_at, 'codes', to_jsonb(v_codes));
+end $$;
+revoke execute on function public.admin_make_stickers(int, uuid) from public, anon, authenticated;
+grant execute on function public.admin_make_stickers(int, uuid) to service_role;
+
+-- ── Main admin: give a blank sticker its room. After this it is locked to that room. → { roomCode, roomCodeAt } ──
+create or replace function public.admin_set_sticker(p_code text, p_property_id uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_code text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  s record;
+  p record;
+  v_at timestamptz;
+begin
+  perform public.admin_require();
+  select * into s from public.room_stickers where code = v_code for update;
+  if not found then raise exception 'This QR code is not a Renta sticker.'; end if;
+  if s.retired_at is not null then raise exception 'This sticker was replaced and no longer works. Use another one.'; end if;
+  if s.property_id is not null then raise exception 'This sticker is already locked to a room.'; end if;
+
+  select id, name, room_code into p from public.properties where id = p_property_id for update;
+  if not found then raise exception 'House or room not found.'; end if;
+  if p.room_code is not null then raise exception '% already has a QR code.', p.name; end if;
+
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = s.code where id = p.id returning room_code_at into v_at;
+  perform set_config('renta.room_code', 'off', true);
+  update public.room_stickers set property_id = p.id, assigned_at = now(), assigned_by = auth.uid() where code = s.code;
+  perform public.admin_log('room_stickers.set', 'property', p.id, format('Put QR sticker %s of batch %s on %s', s.seq, s.batch_id, p.name));
+  return jsonb_build_object('roomCode', s.code, 'roomCodeAt', v_at);
+end $$;
+revoke execute on function public.admin_set_sticker(text, uuid) from public, anon;
+grant execute on function public.admin_set_sticker(text, uuid) to authenticated;
+
+-- ── Server only, after the right 20-digit code: the room's sticker stops working; the room can get a new one ──
+create or replace function public.admin_release_room_code(p_property_id uuid, p_actor uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  p record;
+begin
+  if not exists (select 1 from public.profiles where id = p_actor and role = 'superadmin') then
+    raise exception 'Only the main admin can do this.';
+  end if;
+  select id, name, room_code into p from public.properties where id = p_property_id for update;
+  if not found then raise exception 'House or room not found.'; end if;
+  if p.room_code is null then raise exception 'This place has no QR code yet.'; end if;
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = null where id = p.id;
+  perform set_config('renta.room_code', 'off', true);
+  update public.room_stickers set property_id = null, retired_at = now() where code = p.room_code or property_id = p.id;
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (p_actor, 'room_stickers.replace', 'property', p.id, format('Took the QR sticker off %s (the old one no longer works)', p.name));
+end $$;
+revoke execute on function public.admin_release_room_code(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.admin_release_room_code(uuid, uuid) to service_role;
+
+-- ── 10-digit codes for making a batch, emailed to the owner (server only; only a hash of each) ──
+create table if not exists public.room_sticker_requests (
+  requested_by uuid primary key references auth.users (id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.room_sticker_requests enable row level security; -- no policies: closed to the app
+revoke all on public.room_sticker_requests from public, anon, authenticated;
+grant all on public.room_sticker_requests to service_role;
+
+-- ────────────── 72_stickers_fresh_start.sql ──────────────
+
+-- 72 · QR stickers start fresh: every sticker made so far is switched off and deleted
+--      (safe to run again: the clean-up below runs ONCE, the first time; later runs change nothing)
+--
+--  • Every sticker made so far (all downloaded batches) is DELETED, with its batch. Scanning one of them afterwards
+--    says the sticker no longer works; it can never work again (its code is kept in room_codes_retired, so no new
+--    sticker is ever given the same code).
+--  • No room has a code any more: a room only gets one when a sticker from a NEW batch is registered for it on the
+--    QR stickers page (database/71). Batches are numbered from 1 again.
+--  • The houses and rooms, their tenants and payments are not touched.
+
+-- Things that must happen only once, and when they happened
+create table if not exists public.renta_once (
+  name text primary key,
+  ran_at timestamptz not null default now()
+);
+alter table public.renta_once enable row level security; -- no policies: closed to the app
+revoke all on public.renta_once from public, anon, authenticated;
+grant all on public.renta_once to service_role;
+
+do $$
+declare
+  v_rooms int;
+  v_stickers int;
+  v_batches int;
+begin
+  if exists (select 1 from public.renta_once where name = 'stickers_deleted') then
+    return;
+  end if;
+
+  -- Their codes never work again, and are never given out again
+  insert into public.room_codes_retired (code)
+  select code from public.room_stickers
+  union
+  select room_code from public.properties where room_code is not null
+  on conflict (code) do nothing;
+
+  -- No room has a code any more
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = null where room_code is not null;
+  get diagnostics v_rooms = row_count;
+  perform set_config('renta.room_code', 'off', true);
+
+  -- Every sticker and batch made so far is deleted
+  select count(*) into v_stickers from public.room_stickers;
+  select count(*) into v_batches from public.room_sticker_batches;
+  delete from public.room_code_changes;
+  delete from public.room_sticker_requests;
+  delete from public.room_stickers;
+  delete from public.room_sticker_batches;
+  alter table public.room_sticker_batches alter column id restart with 1;
+
+  insert into public.renta_once (name) values ('stickers_deleted');
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (null, 'room_stickers.fresh_start', 'sticker_batch', null,
+    format('QR stickers start fresh: deleted %s sticker%s in %s batch%s; %s room%s no longer %s a code',
+      v_stickers, case when v_stickers = 1 then '' else 's' end, v_batches, case when v_batches = 1 then '' else 'es' end,
+      v_rooms, case when v_rooms = 1 then '' else 's' end, case when v_rooms = 1 then 'has' else 'have' end));
+end $$;
+
+-- ────────────── 73_sticker_download_and_move.sql ──────────────
+
+-- 73 · a sticker's download and moving it to another room each need a code emailed to the owner · sticker 1 works again
+--      (safe to run again; no data is deleted)
+--
+--  • Download one registered sticker (its PDF): a 10-digit code is emailed to the owner first (server/roomStickers.js).
+--  • Change a sticker's room: an 8-digit code is emailed to the owner first, for that sticker and that new room only.
+--    The sticker keeps its code; the new room gets it and the old room no longer has a sticker (admin_move_sticker).
+--  • Sticker 1 of batch 1 was switched off with "Replace sticker": it works again, on the room it was on (ONCE, the first
+--    time this file runs; if that room has been given another sticker since, it becomes blank and can be registered).
+
+-- ── Codes for a download or a move (server only; only a hash of each) ──
+create table if not exists public.room_sticker_checks (
+  requested_by uuid not null references auth.users (id) on delete cascade,
+  purpose text not null check (purpose in ('download', 'move')),
+  target text not null, -- the sticker's code (a move: "<code>><new room id>")
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  created_at timestamptz not null default now(),
+  primary key (requested_by, purpose)
+);
+alter table public.room_sticker_checks enable row level security; -- no policies: closed to the app
+revoke all on public.room_sticker_checks from public, anon, authenticated;
+grant all on public.room_sticker_checks to service_role;
+
+-- ── Server only, after the right 8-digit code: the sticker moves to another room → { roomCode, roomCodeAt, propertyId, fromId } ──
+create or replace function public.admin_move_sticker(p_code text, p_property_id uuid, p_actor uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_code text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  s record;
+  a record;
+  b record;
+  v_at timestamptz;
+begin
+  if not exists (select 1 from public.profiles where id = p_actor and role = 'superadmin') then
+    raise exception 'Only the main admin can do this.';
+  end if;
+  select * into s from public.room_stickers where code = v_code for update;
+  if not found then raise exception 'This QR code is not a Renta sticker.'; end if;
+  if s.retired_at is not null then raise exception 'This sticker was replaced and no longer works.'; end if;
+  select id, name into a from public.properties where room_code = v_code for update;
+  if not found then raise exception 'This sticker has no room yet. Scan it to register it.'; end if;
+  select id, name, room_code into b from public.properties where id = p_property_id for update;
+  if not found then raise exception 'House or room not found.'; end if;
+  if b.id = a.id then raise exception 'The sticker is already on %.', b.name; end if;
+  if b.room_code is not null then raise exception '% already has a QR code.', b.name; end if;
+
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = null where id = a.id;
+  update public.properties set room_code = v_code where id = b.id returning room_code_at into v_at;
+  perform set_config('renta.room_code', 'off', true);
+  update public.room_stickers set property_id = b.id, assigned_at = now(), assigned_by = p_actor where code = v_code;
+  delete from public.room_code_changes where property_id = a.id; -- a replace that was waiting for the old room
+
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (p_actor, 'room_stickers.move', 'property', b.id,
+    format('Moved QR sticker %s of batch %s from %s to %s', s.seq, s.batch_id, a.name, b.name));
+  return jsonb_build_object('roomCode', v_code, 'roomCodeAt', v_at, 'propertyId', b.id, 'fromId', a.id);
+end $$;
+revoke execute on function public.admin_move_sticker(text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.admin_move_sticker(text, uuid, uuid) to service_role;
+
+-- ── Sticker 1 of batch 1 works again (once) ──
+do $$
+declare
+  s record;
+  v_room uuid;
+  v_by uuid;
+  v_name text;
+begin
+  if exists (select 1 from public.renta_once where name = 'sticker_1_back') then
+    return;
+  end if;
+  insert into public.renta_once (name) values ('sticker_1_back');
+
+  select * into s from public.room_stickers where batch_id = 1 and seq = 1 and retired_at is not null for update;
+  if not found then return; end if;
+
+  -- The room it was on: the last time it was registered (after its batch was made)
+  select x.target_id, x.actor into v_room, v_by
+  from public.admin_audit x
+  where x.action = 'room_stickers.set'
+    and x.summary like format('Put QR sticker %s of batch %s on %%', s.seq, s.batch_id)
+    and x.created_at >= (select created_at from public.room_sticker_batches where id = s.batch_id)
+  order by x.created_at desc
+  limit 1;
+
+  update public.room_stickers set retired_at = null, property_id = null, assigned_at = null, assigned_by = null where code = s.code;
+  delete from public.room_codes_retired where code = s.code;
+
+  if v_room is not null and exists (select 1 from public.properties where id = v_room and room_code is null) then
+    perform set_config('renta.room_code', 'on', true);
+    update public.properties set room_code = s.code where id = v_room returning name into v_name;
+    perform set_config('renta.room_code', 'off', true);
+    update public.room_stickers set property_id = v_room, assigned_at = now(), assigned_by = v_by where code = s.code;
+  end if;
+
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (null, 'room_stickers.restore', 'property', v_room,
+    case when v_name is not null then format('QR sticker %s of batch %s works again, on %s', s.seq, s.batch_id, v_name)
+         else format('QR sticker %s of batch %s works again (blank: register it for a room)', s.seq, s.batch_id) end);
+end $$;
+
+-- ────────────── 74_sticker_unassign.sql ──────────────
+
+-- 74 · take the room off a QR sticker (the sticker is blank again) after a 6-digit code emailed to the owner
+--      (safe to run again; no room, tenant or payment is deleted)
+--
+--  • Sticker details → "Remove room": a 6-digit code is emailed to the owner first (server/roomStickers.js).
+--  • Once the right code is entered the room no longer has a sticker, and the sticker is blank: scanning it again
+--    registers it for any room. The room itself keeps its tenants, payments and everything else.
+
+-- ── Codes can now also be for taking a room off a sticker ──
+alter table public.room_sticker_checks drop constraint if exists room_sticker_checks_purpose_check;
+alter table public.room_sticker_checks
+  add constraint room_sticker_checks_purpose_check check (purpose in ('download', 'move', 'unassign'));
+
+-- ── Server only, after the right 6-digit code: the sticker is blank again → { fromId } ──
+create or replace function public.admin_unassign_sticker(p_code text, p_actor uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_code text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  s record;
+  a record;
+begin
+  if not exists (select 1 from public.profiles where id = p_actor and role = 'superadmin') then
+    raise exception 'Only the main admin can do this.';
+  end if;
+  select * into s from public.room_stickers where code = v_code for update;
+  if not found then raise exception 'This QR code is not a Renta sticker.'; end if;
+  if s.retired_at is not null then raise exception 'This sticker was replaced and no longer works.'; end if;
+  select id, name into a from public.properties where room_code = v_code for update;
+  if not found then raise exception 'This sticker has no room. It is already blank.'; end if;
+
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = null where id = a.id;
+  perform set_config('renta.room_code', 'off', true);
+  update public.room_stickers set property_id = null, assigned_at = null, assigned_by = null where code = v_code;
+  delete from public.room_code_changes where property_id = a.id; -- a replace that was waiting for this room
+
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (p_actor, 'room_stickers.unassign', 'property', a.id,
+    format('Took QR sticker %s of batch %s off %s: it is blank again', s.seq, s.batch_id, a.name));
+  return jsonb_build_object('fromId', a.id);
+end $$;
+revoke execute on function public.admin_unassign_sticker(text, uuid) from public, anon, authenticated;
+grant execute on function public.admin_unassign_sticker(text, uuid) to service_role;
+
+-- ────────────── 75_google_sign_in.sql ──────────────
+
+-- 75 · Continue with Google (safe to run again; no data is changed or deleted)
+--
+--  Supabase Auth stays the only list of users and the only sign-in system. This only remembers which Google account
+--  belongs to which Renta account, checked by the server (server/googleAuth.js), never by the browser.
+--
+--  • google_identities: one Google account per Renta account, found by Google's permanent id (google_sub), never by
+--    the email alone. Written only by the server. Each person can read their own row (Settings → Account).
+--  • google_token_uses: each Google sign-in token works once (a copied token can't be used again). Server only.
+--  • profiles.auth_provider: how the account was made ('email' = email and password, or registered by the main admin /
+--    a landlord; 'google' = Continue with Google). profiles.avatar_url: the Google picture, set only when empty, so a
+--    picture chosen later is never replaced. Neither can be changed from the app (08 lets users edit only name + phone).
+--  • sign_in_methods(): whether the account has a password and which Google account is linked. A Google-only account
+--    can't unlink Google (it would have no way to sign in).
+
+create table if not exists public.google_identities (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  google_sub text not null,
+  google_email text not null,
+  email_verified boolean not null default false,
+  picture_url text,
+  linked_at timestamptz not null default now(),
+  last_login_at timestamptz
+);
+create unique index if not exists google_identities_sub_key on public.google_identities (google_sub);
+do $$ begin
+  alter table public.google_identities add constraint google_identities_sub_check check (google_sub ~ '^[A-Za-z0-9_-]{1,255}$');
+exception when duplicate_object then null; end $$;
+
+alter table public.google_identities enable row level security;
+revoke all on public.google_identities from public, anon, authenticated;
+grant select on public.google_identities to authenticated;
+grant all on public.google_identities to service_role;
+drop policy if exists "google identity own" on public.google_identities;
+create policy "google identity own" on public.google_identities for select to authenticated using (user_id = auth.uid());
+
+create table if not exists public.google_token_uses (
+  token_hash text primary key,
+  expires_at timestamptz not null
+);
+alter table public.google_token_uses enable row level security;
+revoke all on public.google_token_uses from public, anon, authenticated;
+grant all on public.google_token_uses to service_role;
+
+alter table public.profiles add column if not exists auth_provider text not null default 'email';
+alter table public.profiles add column if not exists avatar_url text;
+do $$ begin
+  alter table public.profiles add constraint profiles_auth_provider_check check (auth_provider in ('email', 'google'));
+exception when duplicate_object then null; end $$;
+
+-- { password: true|false, google: { email, linkedAt } | null }
+create or replace function public.sign_in_methods(p_user uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'password', coalesce((select coalesce(u.encrypted_password, '') <> '' from auth.users u where u.id = p_user), false),
+    'google', (select jsonb_build_object('email', g.google_email, 'linkedAt', g.linked_at)
+               from public.google_identities g where g.user_id = p_user)
+  );
+$$;
+revoke execute on function public.sign_in_methods(uuid) from public, anon, authenticated;
+grant execute on function public.sign_in_methods(uuid) to service_role;
+
+create or replace function public.my_sign_in_methods() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select public.sign_in_methods(auth.uid());
+$$;
+revoke execute on function public.my_sign_in_methods() from public, anon;
+grant execute on function public.my_sign_in_methods() to authenticated;
+
+-- ────────────── 76_sticker_remove_reason.sql ──────────────
+
+-- 76 · "Remove room" from a QR sticker: WHY, and can the sticker still be used?
+--      (safe to run again; no room, tenant or payment is deleted)
+--
+--  • The 6-digit code emailed to the owner is checked FIRST (database/74). Only then does the main admin choose:
+--      1. why the room is coming off the sticker: from a list they can search, or "Other" and type it. A typed reason
+--         joins the list for next time (room_sticker_reasons).
+--      2. can the sticker still be used?
+--           yes → the room comes off and the sticker is blank: scanning it registers it for any room (as in 74)
+--           no  → the room comes off and the sticker is DELETED: it never works again. Its code is kept in
+--                 room_codes_retired (database/71), so no new sticker is ever given it, and scanning it says so.
+--  • The reason and what was done are written in the activity log.
+--  • Between the code and the choice the server keeps a one-time pass for 15 minutes (room_sticker_checks with
+--    purpose 'unassign_ok'), so the emailed code is checked once and the choice can't be made without it.
+
+-- ── The pass between the code and the choice ──
+alter table public.room_sticker_checks drop constraint if exists room_sticker_checks_purpose_check;
+alter table public.room_sticker_checks
+  add constraint room_sticker_checks_purpose_check check (purpose in ('download', 'move', 'unassign', 'unassign_ok'));
+
+-- ── Reasons a room comes off a sticker ──
+create table if not exists public.room_sticker_reasons (
+  id uuid primary key default gen_random_uuid(),
+  label text not null check (char_length(label) between 3 and 120),
+  custom boolean not null default true, -- typed by the main admin ("Other"), not one of the list below
+  position int, -- the order of the list below
+  uses int not null default 0,
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists room_sticker_reasons_label_key on public.room_sticker_reasons (lower(label));
+
+alter table public.room_sticker_reasons enable row level security;
+drop policy if exists "sticker reasons main admin read" on public.room_sticker_reasons;
+create policy "sticker reasons main admin read" on public.room_sticker_reasons for select to authenticated using (public.is_superadmin());
+revoke all on public.room_sticker_reasons from public, anon, authenticated;
+grant select on public.room_sticker_reasons to authenticated;
+grant all on public.room_sticker_reasons to service_role;
+
+insert into public.room_sticker_reasons (label, custom, position) values
+  ('Torn or damaged', false, 1),
+  ('Faded or hard to scan', false, 2),
+  ('Peeled off or fell off the wall', false, 3),
+  ('Lost or missing', false, 4),
+  ('Stolen', false, 5),
+  ('Painted over or covered', false, 6),
+  ('Water, sun or weather damage', false, 7),
+  ('Printed badly: the QR code does not scan', false, 8),
+  ('Stuck on the wrong door', false, 9),
+  ('Registered to the wrong room by mistake', false, 10),
+  ('Moving it to another room', false, 11),
+  ('Room renovated or repainted', false, 12),
+  ('Room merged, split or rebuilt', false, 13),
+  ('Room no longer rented out', false, 14),
+  ('House sold or demolished', false, 15),
+  ('Landlord asked for it to be removed', false, 16),
+  ('Landlord left Renta UG', false, 17),
+  ('Tenant removed or damaged it', false, 18),
+  ('Used for testing', false, 19)
+on conflict do nothing;
+
+-- ── Server only, after the 6-digit code: take the room off, keep the sticker blank or delete it → { fromId, kept } ──
+create or replace function public.admin_remove_sticker_room(p_code text, p_actor uuid, p_reason text, p_keep boolean)
+returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_code text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g');
+  v_reason text := regexp_replace(btrim(coalesce(p_reason, '')), '\s+', ' ', 'g');
+  s record;
+  a record;
+begin
+  if not exists (select 1 from public.profiles where id = p_actor and role = 'superadmin') then
+    raise exception 'Only the main admin can do this.';
+  end if;
+  if char_length(v_reason) not between 3 and 120 then
+    raise exception 'Choose why the room is coming off, or type the reason (3 to 120 characters).';
+  end if;
+  if p_keep is null then
+    raise exception 'Choose whether the sticker can still be used.';
+  end if;
+  select * into s from public.room_stickers where code = v_code for update;
+  if not found then raise exception 'This QR code is not a Renta sticker.'; end if;
+  if s.retired_at is not null then raise exception 'This sticker was replaced and no longer works.'; end if;
+  select id, name into a from public.properties where room_code = v_code for update;
+  if not found then raise exception 'This sticker has no room. It is already blank.'; end if;
+
+  perform set_config('renta.room_code', 'on', true);
+  update public.properties set room_code = null where id = a.id;
+  perform set_config('renta.room_code', 'off', true);
+  delete from public.room_code_changes where property_id = a.id; -- a replace that was waiting for this room
+
+  if p_keep then
+    update public.room_stickers set property_id = null, assigned_at = null, assigned_by = null where code = v_code;
+  else
+    -- Never works again, and its code is never given to a new sticker
+    insert into public.room_codes_retired (code) values (v_code) on conflict (code) do nothing;
+    delete from public.room_stickers where code = v_code;
+  end if;
+
+  -- The reason joins the list, or is counted once more
+  insert into public.room_sticker_reasons as r (label, custom, uses, created_by)
+  values (v_reason, true, 1, p_actor)
+  on conflict ((lower(label))) do update set uses = r.uses + 1;
+
+  insert into public.admin_audit (actor, action, target_type, target_id, summary)
+  values (p_actor, case when p_keep then 'room_stickers.unassign' else 'room_stickers.delete' end, 'property', a.id,
+    format('Took QR sticker %s of batch %s off %s: %s. Reason: %s', s.seq, s.batch_id, a.name,
+      case when p_keep then 'it is blank again' else 'the sticker was deleted and never works again' end, v_reason));
+  return jsonb_build_object('fromId', a.id, 'kept', p_keep);
+end $$;
+revoke execute on function public.admin_remove_sticker_room(text, uuid, text, boolean) from public, anon, authenticated;
+grant execute on function public.admin_remove_sticker_room(text, uuid, text, boolean) to service_role;

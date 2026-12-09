@@ -1,4 +1,4 @@
-// Renta UG API: sign-up codes, phone notifications, health checks and landlord accounts, backed by Supabase.
+// Renta UG API: sign-up, phone notifications, health checks and landlord accounts, backed by Supabase.
 // (Mobile money goes straight from the tenant's phone to the landlord's number; the landlord confirms it
 // in the app, so there is no payment company or payment server.)
 // Uses the Supabase service role key, so it must only ever run on a server.
@@ -10,13 +10,28 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { retryFetch, isNetworkError, NETWORK_MESSAGE } from '../src/lib/retryFetch.js'
 import { startPushSender } from './push.js'
+import { startSmsAndReminders } from './sms.js'
 import { startHealthChecks, runHealthCheck, reportServerError } from './health.js'
 import * as admin from './admin.js'
-import * as verifyEmail from './verify.js'
+import * as signUp from './signup.js'
 import * as passwordReset from './passwordReset.js'
 import { createInvite, openInvite } from './invite.js'
+import { openRoom } from './room.js'
+import { requestChange, confirmChange } from './roomCodes.js'
+import {
+  requestBatch,
+  confirmBatch,
+  requestDownload,
+  confirmDownload,
+  requestMove,
+  confirmMove,
+  requestUnassign,
+  verifyUnassign,
+  confirmUnassign,
+} from './roomStickers.js'
 import { deleteInboxItem } from './inbox.js'
 import * as signIn from './signIn.js'
+import { googleAuth } from './googleAuth.js'
 
 const { HttpError } = admin
 
@@ -127,16 +142,36 @@ app.post(
   }),
 )
 
-// ── Sign up with an emailed 6-character code (logic in ./verify.js, shared with the Netlify Function) ──
-for (const step of ['start', 'verify', 'resend']) {
-  app.post(
-    `/api/signup/${step}`,
-    handle(async (req, res) => {
-      requireDb()
-      res.json(await verifyEmail[step](db, req.body))
-    }),
-  )
-}
+// ── Continue with Google: sign-in / link / unlink (logic in ./googleAuth.js, shared with the Netlify Function) ──
+// Only friendly messages go back (never Google's error text, which can contain the token).
+app.post('/api/auth/google/:step', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    requireDb()
+    res.json(
+      await googleAuth(db, req.params.step, {
+        body: req.body,
+        authorization: req.headers.authorization,
+        origin: req.headers.origin,
+        ip: req.socket.remoteAddress, // the connection's own address (a forwarded-for header could be faked)
+      }),
+    )
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500
+    res.status(status).json({ error: err instanceof HttpError ? err.message : 'Google sign-in did not work. Please try again, or use your email.' })
+  }
+})
+
+// ── Sign up: email + password, the account is made at once (logic in ./signup.js, shared with the Netlify Function) ──
+app.post(
+  '/api/signup/create',
+  handle(async (req, res) => {
+    requireDb()
+    res.json(await signUp.create(db, req.body))
+  }),
+)
+// Older versions of the app asked for an emailed code: there is none any more
+app.post('/api/signup/:step', (_req, res) => res.status(410).json({ error: 'Sign-up has changed. Reload the page and try again.' }))
 
 // ── Forgot password: the app emails the reset link (logic in ./passwordReset.js, shared with Netlify) ──
 app.post(
@@ -199,7 +234,17 @@ app.post(
   }),
 )
 
-// Landlord / main admin: delete a message from their own inbox (logic in ./inbox.js)
+// Someone who just moved in scans the room's QR code (or types its 8-digit code): logic in ./room.js
+app.post(
+  '/api/room/open',
+  handle(async (req, res) => {
+    requireDb()
+    // The connection's own address (a forwarded-for header could be faked to dodge the wrong-code limit)
+    res.set('Cache-Control', 'no-store').json(await openRoom(db, req.body, req.socket.remoteAddress))
+  }),
+)
+
+// Landlord / main admin: delete one, several or all messages from their own inbox (logic in ./inbox.js)
 app.post(
   '/api/inbox/delete',
   handle(async (req, res) => {
@@ -266,6 +311,33 @@ app.post(
   }),
 )
 
+// Main admin: QR stickers. Each step first needs a code emailed to the owner.
+//   replace a room's sticker: 20-digit code (./roomCodes.js) · make 200 blank stickers: 10-digit code
+//   download one sticker: 10-digit code · move a sticker to another room: 8-digit code
+//   take the room off a sticker: 6-digit code, then why + keep it blank or delete it (./roomStickers.js)
+const ROOM_CODE_STEPS = {
+  request: requestChange,
+  confirm: confirmChange,
+  'stickers-request': requestBatch,
+  'stickers-confirm': confirmBatch,
+  'download-request': requestDownload,
+  'download-confirm': confirmDownload,
+  'move-request': requestMove,
+  'move-confirm': confirmMove,
+  'unassign-request': requestUnassign,
+  'unassign-verify': verifyUnassign,
+  'unassign-confirm': confirmUnassign,
+}
+for (const [step, fn] of Object.entries(ROOM_CODE_STEPS)) {
+  app.post(
+    `/api/admin/room-codes/${step}`,
+    handle(async (req, res) => {
+      const me = await requireSuperadmin(req)
+      res.json(await fn(db, me, req.body))
+    }),
+  )
+}
+
 // ── The web app itself (after `npm run build`), so one address serves app + API ──
 const DIST = fileURLToPath(new URL('../dist', import.meta.url))
 if (existsSync(join(DIST, 'index.html'))) {
@@ -291,5 +363,6 @@ app.listen(PORT, () => {
   console.log(`Renta API on http://localhost:${PORT}`)
   console.log(`  supabase: ${db ? 'configured' : 'NOT configured'}`)
   startPushSender(db)
+  startSmsAndReminders(db)
   startHealthChecks(db)
 })

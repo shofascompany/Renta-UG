@@ -6,6 +6,7 @@ const stack = []
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { X } from '@lucide/vue'
+import { holdPage } from '@/lib/pageScroll'
 
 // Phones: a sheet that slides up from the bottom (thumb reach, drag the handle down to close).
 // Computers: a centred dialog.
@@ -20,11 +21,13 @@ const me = {}
 function onKey(e) {
   if (e.key === 'Escape' && stack.at(-1) === me) open.value = false
 }
+let giveBack = null // the page behind holds still while this is open (lib/pageScroll.js)
 function leave() {
   const i = stack.indexOf(me)
   if (i >= 0) stack.splice(i, 1)
   window.removeEventListener('keydown', onKey)
-  document.documentElement.style.overflow = stack.length ? 'hidden' : ''
+  giveBack?.()
+  giveBack = null
 }
 watch(
   open,
@@ -32,7 +35,7 @@ watch(
     if (v) {
       if (!stack.includes(me)) stack.push(me)
       window.addEventListener('keydown', onKey)
-      document.documentElement.style.overflow = 'hidden'
+      giveBack ??= holdPage()
     } else if (was) leave()
     drag.value = 0
   },
@@ -62,7 +65,8 @@ function up() {
   <Teleport to="body">
     <Transition name="sheet">
       <div v-if="open" class="sheet-wrap fixed inset-0 flex justify-center" :class="[top ? 'z-[70]' : 'z-50', center ? 'is-center items-center p-4' : 'items-end sm:items-center sm:p-4']">
-        <div class="sheet-backdrop absolute inset-0 bg-slate-900/45 backdrop-blur-[3px]" @click="open = false" />
+        <!-- A plain dim layer (no blur): blurring the whole page made every sheet open slowly on phones -->
+        <div class="sheet-backdrop absolute inset-0 bg-slate-900/55" @click="open = false" />
         <div
           class="sheet-panel relative flex w-full flex-col overflow-hidden bg-white shadow-2xl"
           :class="[width, center ? 'max-h-[88dvh] rounded-3xl' : 'max-h-[92dvh] rounded-t-[1.75rem] sm:max-h-[88vh] sm:rounded-2xl']"

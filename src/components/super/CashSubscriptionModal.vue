@@ -52,14 +52,13 @@ const addDays = (iso, n) => {
 const period = computed(() => {
   const s = subscriptionStatus(props.landlord?.subscriptionUntil, null, { clock: props.landlord?.subscriptionClock })
   const start = s.active ? s.until : today()
-  // A subscription month is 30 days; a year is 365 (same as database/53)
-  return { start, end: addDays(start, form.plan === 'yearly' ? 365 : 30) }
+  // A subscription month is 30 days; a year is 12 of them, 360 days (same as database/68)
+  return { start, end: addDays(start, form.plan === 'yearly' ? 360 : 30) }
 })
 
 const scales = computed(() => [
   { id: 'small', name: 'Small scale', icon: Home, fits: `Up to ${max.value} houses and rooms` },
-  { id: 'big', name: 'Big scale', icon: Building, fits: 'Any number' },
-])
+  { id: 'big', name: 'Big scale', icon: Building, fits: 'Any number' },])
 
 async function save() {
   error.value = ''
@@ -131,7 +130,7 @@ async function save() {
           <p class="label">Paid for</p>
           <div class="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1">
             <button v-for="pl in ['monthly', 'yearly']" :key="pl" type="button" class="rounded-xl px-3 py-2.5 text-left transition" :class="form.plan === pl ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'" @click="form.plan = pl">
-              <span class="block text-sm font-semibold">{{ pl === 'yearly' ? '1 year · 365 days' : '1 month · 30 days' }}</span>
+              <span class="block text-sm font-semibold">{{ pl === 'yearly' ? '1 year · 360 days' : '1 month · 30 days' }}</span>
               <span class="block text-xs tabular-nums opacity-80">{{ formatUGX(billing.price(form.tier, pl)) }}</span>
             </button>
           </div>

@@ -8,10 +8,11 @@ import {
 } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRentalStore } from '@/stores/rental'
-import { useBillingStore, daysBetween, paidWith } from '@/stores/billing'
+import { useBillingStore, daysBetween, paidWith, tierName } from '@/stores/billing'
 import { formatUGX, formatDate } from '@/utils/format'
 import { NETWORKS, NETWORK_IDS, prettyPhone, sendCodeOf, dialHref, sendSteps } from '@/lib/networks'
 import { copyText } from '@/lib/clipboard'
+import { scrollPageTo } from '@/lib/pageScroll'
 import AppLink from '@/components/AppLink.vue'
 import { askConfirm } from '@/composables/useConfirm'
 import EmptyState from '@/components/EmptyState.vue'
@@ -35,11 +36,10 @@ const s = computed(() => billing.mine)
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Kampala' })
 const pending = computed(() => billing.payments.find((p) => p.status === 'pending' && p.landlordId === auth.user?.id) ?? null)
 const history = computed(() => billing.payments.filter((p) => p.landlordId === auth.user?.id))
-const tierName = (t) => (t === 'big' ? 'Big scale' : 'Small scale')
 
 // ── Choices, kept in the address ──
 const tier = computed(() => {
-  const t = ['small', 'big'].includes(route.query.tier) ? route.query.tier : recommended.value
+  const t = scales.value.some((sc) => sc.id === route.query.tier) ? route.query.tier : recommended.value
   return t === 'small' && !smallAllowed.value ? 'big' : t
 })
 const plan = computed(() => (['monthly', 'yearly'].includes(route.query.plan) ? route.query.plan : 'yearly'))
@@ -112,7 +112,7 @@ const planLabel = computed(() => {
 })
 const meter = computed(() => {
   if (!s.value.active || s.value.exempt) return 0
-  const total = s.value.plan === 'yearly' ? 365 : 30
+  const total = s.value.plan === 'yearly' ? 360 : 30
   return Math.max(4, Math.min(100, Math.round((s.value.daysLeft / total) * 100)))
 })
 
@@ -126,8 +126,7 @@ const smallAllowed = computed(() => need.value <= max.value)
 const limit = computed(() => billing.unitLimit)
 const scales = computed(() => [
   { id: 'small', name: 'Small scale', icon: Home, fits: `Up to ${max.value} houses and rooms`, who: 'A few rental houses or rooms.' },
-  { id: 'big', name: 'Big scale', icon: Building, fits: 'Any number of houses and rooms', who: 'Rentals with many rooms, apartment blocks, several properties.' },
-])
+  { id: 'big', name: 'Big scale', icon: Building, fits: 'Any number of houses and rooms', who: 'Rentals with many rooms, apartment blocks, several properties.' },])
 const price = computed(() => billing.price(tier.value, plan.value))
 const months = computed(() => (plan.value === 'yearly' ? 12 : 1))
 const features = [
@@ -144,8 +143,8 @@ const addDays = (iso, n) => {
 }
 const period = computed(() => {
   const start = s.value.active && s.value.until ? s.value.until : today()
-  // A subscription month is 30 days; a year is 365 (same as database/53)
-  return { start, end: addDays(start, months.value === 12 ? 365 : 30 * months.value) }
+  // A subscription month is 30 days; a year is 12 of them, 360 days (same as database/68)
+  return { start, end: addDays(start, 30 * months.value) }
 })
 
 // ── 2. Line to pay to ──
@@ -182,7 +181,7 @@ async function submit() {
     sentMoney.value = false
     touched.value = false
     router.replace({ query: {} }) // the waiting page shows while the payment is pending
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    scrollPageTo({ top: 0, behavior: 'smooth' })
   } catch (e) {
     error.value = e.message
   } finally {
@@ -257,7 +256,7 @@ const paid = computed(() => {
     used: p.periodStart > t ? 0 : used,
     left: s.value.ends ? s.value.daysLeft : Math.max(0, daysBetween(t, p.periodEnd)),
     pct: p.periodStart > t ? 0 : Math.round((used / total) * 100),
-    length: p.months === 12 ? '1 year (365 days)' : `${p.months} month${p.months === 1 ? '' : 's'} (${p.months * 30} days)`,
+    length: p.months === 12 ? '1 year (360 days)' : `${p.months} month${p.months === 1 ? '' : 's'} (${p.months * 30} days)`,
     ahead,
   }
 })
@@ -423,7 +422,7 @@ const lastRejected = computed(() => (history.value[0]?.status === 'rejected' ? h
 
       <!-- ── Checkout steps ── -->
       <template v-else>
-        <div class="sticky top-16 z-20 -mx-4 mb-5 bg-[var(--color-slate-50)]/85 px-4 py-2 backdrop-blur-lg sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:backdrop-blur-none">
+        <div class="sticky top-16 z-20 -mx-4 mb-5 bg-[var(--color-slate-50)]/95 px-4 py-2 sm:static sm:mx-0 sm:bg-transparent sm:px-0">
           <div class="flex items-center gap-2">
             <button v-if="stepNo > 1 || s.active" type="button" class="back-btn" @click="back"><ArrowLeft class="size-[1.1rem]" /> Back</button>
             <p class="ml-auto text-xs font-semibold tracking-[0.12em] text-slate-400 uppercase">Step {{ stepNo }} of {{ STEPS.length }}</p>

@@ -5,9 +5,9 @@ import {
   ChevronLeft, Mail, Phone, Building2, House, Users, Wallet, TriangleAlert, Pencil, ShieldOff, ShieldCheck, Trash2,
   Megaphone, MoreVertical, KeyRound, ArrowDownLeft, Banknote, Lock, Crown, Clock,
 } from '@lucide/vue'
-import { useRentalStore } from '@/stores/rental'
+import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
-import { useBillingStore, subscriptionStatus, paidWith } from '@/stores/billing'
+import { useBillingStore, subscriptionStatus, paidWith, tierName } from '@/stores/billing'
 import CashSubscriptionModal from '@/components/super/CashSubscriptionModal.vue'
 import PayStatus from '@/components/PayStatus.vue'
 import { useLandlordStats } from '@/composables/useLandlordStats'
@@ -31,7 +31,7 @@ const s = computed(() => statsFor(props.id))
 const properties = computed(() =>
   rental.properties
     .filter((p) => p.landlordId === props.id)
-    .sort((a, b) => rental.placeName(a.id).localeCompare(rental.placeName(b.id), undefined, { numeric: true })),
+    .sort((a, b) => naturalCompare(rental.placeName(a.id), rental.placeName(b.id))),
 )
 const current = computed(() => rental.tenants.filter((t) => t.landlordId === props.id && t.propertyId))
 const formerCount = computed(() => rental.tenants.filter((t) => t.landlordId === props.id && !t.propertyId).length)
@@ -102,7 +102,6 @@ const sub = computed(() =>
 )
 const subPayments = computed(() => billing.payments.filter((p) => p.landlordId === props.id).slice(0, 5))
 const subPending = computed(() => subPayments.value.find((p) => p.status === 'pending') ?? null)
-const tierName = (t) => (t === 'big' ? 'Big scale' : 'Small scale')
 const subLine = computed(() => {
   const x = sub.value
   if (!x) return ''

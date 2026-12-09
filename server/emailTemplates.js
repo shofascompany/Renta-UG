@@ -41,127 +41,114 @@ export function setupCodeEmail({ name, code }) {
   return { subject: `${code} is your Renta UG setup code`, html, text }
 }
 
-// The 6-character sign-up code
-export function verificationEmail({ name, code, minutes }) {
-  const first = esc(String(name ?? '').trim().split(/\s+/)[0] || 'there')
-  const chars = String(code).toUpperCase().split('')
-  const boxes = chars
-    .map(
-      (c) => `<td class="cbox" align="center" valign="middle" width="44" height="54" bgcolor="#ffffff" style="width:44px;height:54px;border:1px solid #c7ece6;border-radius:12px;background:#ffffff;font-family:Consolas,'SF Mono',Menlo,monospace;font-size:26px;font-weight:700;color:#0f766e;box-shadow:0 4px 10px -6px rgba(15,118,110,.45)">${esc(c)}</td>`,
-    )
-    .join('<td class="cgap" width="6" style="width:6px;font-size:0;line-height:0">&nbsp;</td>')
-
-  const html = `<!doctype html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="x-apple-disable-message-reformatting">
-<meta name="color-scheme" content="light only">
-<meta name="supported-color-schemes" content="light only">
-<title>Your Renta UG code</title>
-<style>
-  body{margin:0!important;padding:0!important;width:100%!important;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
-  table{border-collapse:separate}
-  a{color:#0f766e}
-  @media only screen and (max-width:420px){
-    .outer{padding:14px 8px!important}
-    .pad{padding-left:20px!important;padding-right:20px!important}
-    .hero-title{font-size:23px!important}
-    .cbox{width:38px!important;height:48px!important;font-size:22px!important;border-radius:10px!important}
-    .cgap{width:4px!important}
-  }
-  @media only screen and (max-width:340px){
-    .cbox{width:33px!important;height:44px!important;font-size:19px!important}
-    .cgap{width:3px!important}
-  }
-</style>
-</head>
+// One design for the codes the main admin must type to do something that can't be undone (sent to the owner)
+function adminCodeEmail({ title, subtitle, request, groups, rule, warning, subject }) {
+  const F = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#eef4f3">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">Your code is ${esc(code)}. It works for ${minutes} minutes.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef4f3" style="background:#eef4f3;background-image:linear-gradient(180deg,#e3f3ef 0%,#eef4f3 45%,#f4f1fb 100%)">
-<tr><td class="outer" align="center" style="padding:28px 12px">
-
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;width:100%">
-
-    <!-- Card -->
-    <tr><td style="border-radius:24px;overflow:hidden;background:#ffffff;box-shadow:0 18px 40px -22px rgba(10,59,56,.45)">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-
-        <!-- Gradient header -->
-        <tr><td class="pad" bgcolor="#0f766e" style="padding:30px 32px 34px;background:#0f766e;background-image:linear-gradient(135deg,#19b3a3 0%,#0f766e 48%,#0b3f4d 100%);border-radius:24px 24px 0 0">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-            <td width="38" height="38" align="center" valign="middle" style="width:38px;height:38px;border-radius:11px;background:#ffffff;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:19px;font-weight:800;color:#ffffff">R</td>
-            <td style="padding-left:10px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#ffffff;letter-spacing:.01em">Renta UG</td>
-          </tr></table>
-          <div class="hero-title" style="margin-top:22px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:26px;line-height:1.25;font-weight:800;color:#ffffff">Verify your email</div>
-          <div style="margin-top:6px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#d5f5ef">One quick step and your account is ready.</div>
-        </td></tr>
-
-        <!-- Body -->
-        <tr><td class="pad" style="padding:28px 32px 8px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
-          <p style="margin:0;font-size:16px;line-height:1.55">Hi ${first},</p>
-          <p style="margin:8px 0 0;font-size:15px;line-height:1.6;color:#334155">Enter this code in the Renta UG app to finish creating your account:</p>
-        </td></tr>
-
-        <!-- Code -->
-        <tr><td align="center" style="padding:22px 12px 6px">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0" bgcolor="#effaf7" style="background:#effaf7;background-image:linear-gradient(135deg,#ecfdf9 0%,#f1f7ff 100%);border-radius:18px;border:1px solid #d3f0ea">
-            <tr><td style="padding:14px 14px">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${boxes}</tr></table>
-            </td></tr>
-          </table>
-        </td></tr>
-
-        <!-- Expiry pill -->
-        <tr><td align="center" style="padding:14px 24px 0">
-          <span style="display:inline-block;padding:7px 14px;border-radius:999px;background:#fff7ed;border:1px solid #fed7aa;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;font-weight:600;color:#9a3412">&#9201;&nbsp; Expires in ${minutes} minutes</span>
-        </td></tr>
-
-        <!-- Steps -->
-        <tr><td class="pad" style="padding:26px 32px 4px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #eef2f7">
-            <tr><td style="padding-top:18px;font-size:13px;line-height:1.6;color:#475569">
-              <strong style="color:#0f172a">What happens next</strong><br>
-              Once the code is accepted, you go straight to your dashboard. Then connect to your home with the code from your landlord.
-            </td></tr>
-          </table>
-        </td></tr>
-
-        <!-- Safety note -->
-        <tr><td class="pad" style="padding:16px 32px 30px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc" style="background:#f8fafc;border-radius:14px">
-            <tr><td style="padding:14px 16px;font-size:12.5px;line-height:1.55;color:#64748b">
-              &#128274;&nbsp; Renta UG will never ask you for this code by phone or SMS. If you didn't try to sign up, ignore this email and no account will be created.
-            </td></tr>
-          </table>
-        </td></tr>
-
-      </table>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(title)}. Code: ${esc(groups)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef4f3"><tr><td align="center" style="padding:28px 12px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;width:100%;background:#ffffff;border-radius:24px">
+    <tr><td bgcolor="#0a3b38" style="padding:28px 32px;background:#0a3b38;background-image:linear-gradient(135deg,#0b1324 0%,#0a3b38 45%,#0f766e 100%);border-radius:24px 24px 0 0;font-family:${F};color:#ffffff">
+      <div style="font-size:16px;font-weight:700">Renta UG</div>
+      <div style="margin-top:18px;font-size:23px;line-height:1.3;font-weight:800">${esc(title)}</div>
+      ${subtitle ? `<div style="margin-top:6px;font-size:14px;color:#d5f5ef">${esc(subtitle)}</div>` : ''}
     </td></tr>
-
-    <!-- Footer -->
-    <tr><td align="center" style="padding:22px 16px 6px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8">
-      Renta UG &middot; Rent made simple in Uganda<br>
-      <a href="${SITE}" style="color:#0f766e;text-decoration:none;font-weight:600">rentaug.store</a>
-      &nbsp;&middot;&nbsp; <a href="${SITE}/privacy" style="color:#94a3b8;text-decoration:underline">Privacy</a><br>
-      Questions? Call or WhatsApp <a href="tel:${CONTACT.phoneIntl}" style="color:#64748b;text-decoration:none">${CONTACT.phone}</a>
-      &middot; <a href="mailto:${CONTACT.email}" style="color:#64748b;text-decoration:none">${CONTACT.email}</a>
+    <tr><td style="padding:26px 32px 6px;font-family:${F};font-size:15px;line-height:1.6;color:#334155">${request.html}</td></tr>
+    <tr><td align="center" style="padding:16px 18px">
+      <div style="display:inline-block;padding:14px 18px;border-radius:16px;background:#effaf7;border:1px solid #d3f0ea;font-family:Consolas,'SF Mono',Menlo,monospace;font-size:24px;font-weight:700;letter-spacing:3px;color:#0f766e;white-space:nowrap">${esc(groups)}</div>
+      <div style="margin-top:10px;font-family:${F};font-size:13px;color:#9a3412">${esc(rule)}</div>
     </td></tr>
-
+    <tr><td style="padding:8px 32px 28px;font-family:${F};font-size:12.5px;line-height:1.55;color:#64748b">
+      ${esc(warning)} Didn't ask for this? Don't share the code, and nothing changes.
+    </td></tr>
   </table>
-</td></tr>
-</table>
-</body>
-</html>`
+  <div style="padding:18px 16px;font-family:${F};font-size:12px;line-height:1.6;color:#94a3b8">Renta UG &middot; ${SITE.replace('https://', '')}</div>
+</td></tr></table></body></html>`
+  const text = `${request.text}\n\nCode: ${groups}\n\n${rule}\n${warning}\n\nDidn't ask for this? Don't share the code, and nothing changes.`
+  return { subject, html, text }
+}
 
-  const text =
-    `Hi ${String(name ?? '').trim().split(/\s+/)[0] || 'there'},\n\n` +
-    `Your Renta UG verification code is: ${code}\n\n` +
-    `It expires in ${minutes} minutes. Enter it in the app to finish creating your account.\n\n` +
-    `Renta UG will never ask you for this code by phone or SMS. If you didn't try to sign up, ignore this email.\n\n` +
-    `Renta UG · ${SITE}\n` +
-    `Questions? Call or WhatsApp ${CONTACT.phone} · ${CONTACT.email}`
+const who = (admin) => (admin ? `${admin} (main admin)` : 'The main admin')
 
-  return { subject: `${code} is your Renta UG code`, html, text }
+// The 20-digit code that lets the main admin take a room's QR sticker off, so it can get a new one (server/roomCodes.js)
+export function roomCodeChangeEmail({ code, place, landlord, admin, minutes }) {
+  return adminCodeEmail({
+    subject: `Code to replace the QR sticker of ${place}`,
+    title: "Replace a room's QR sticker",
+    subtitle: `${place}${landlord ? ` · ${landlord}` : ''}`,
+    request: {
+      html: `${esc(who(admin))} asked to replace the QR sticker of <strong style="color:#0f172a">${esc(place)}</strong>. Enter this code on the QR stickers page to do it:`,
+      text: `${who(admin)} asked to replace the QR sticker of ${place}${landlord ? ` (${landlord})` : ''}. Enter this code on the QR stickers page to do it.`,
+    },
+    groups: String(code).match(/.{1,4}/g).join(' '),
+    rule: `Works for ${minutes} minutes, once, for this place only.`,
+    warning: 'The sticker on this place stops working for good as soon as the code is entered.',
+  })
+}
+
+// The 10-digit code that lets the main admin make a new batch of blank QR stickers (server/roomStickers.js)
+export function stickerBatchEmail({ code, count, admin, minutes }) {
+  return adminCodeEmail({
+    subject: `Code to make ${count} new QR stickers`,
+    title: `Make ${count} new QR stickers`,
+    subtitle: 'Blank stickers, ready to print',
+    request: {
+      html: `${esc(who(admin))} asked to make <strong style="color:#0f172a">${count} new blank QR stickers</strong>. Enter this code on the QR stickers page to make them:`,
+      text: `${who(admin)} asked to make ${count} new blank QR stickers. Enter this code on the QR stickers page to make them.`,
+    },
+    groups: String(code).match(/.{1,5}/g).join(' '),
+    rule: `Works for ${minutes} minutes, once.`,
+    warning: 'The stickers download as soon as the code is entered.',
+  })
+}
+
+const groupsOf = (code, n) => String(code).match(new RegExp(`.{1,${n}}`, 'g')).join(' ')
+
+// The 10-digit code that lets the main admin download one registered sticker (server/roomStickers.js)
+export function stickerDownloadEmail({ code, sticker, place, admin, minutes }) {
+  return adminCodeEmail({
+    subject: `Code to download the QR sticker of ${place}`,
+    title: 'Download a QR sticker',
+    subtitle: `${place} · sticker ${groupsOf(sticker, 4)}`,
+    request: {
+      html: `${esc(who(admin))} asked to download the QR sticker of <strong style="color:#0f172a">${esc(place)}</strong> (code ${esc(groupsOf(sticker, 4))}). Enter this code on the sticker's page to download it:`,
+      text: `${who(admin)} asked to download the QR sticker of ${place} (code ${groupsOf(sticker, 4)}). Enter this code on the sticker's page to download it.`,
+    },
+    groups: groupsOf(code, 5),
+    rule: `Works for ${minutes} minutes, once, for this sticker only.`,
+    warning: 'The sticker downloads as soon as the code is entered. Anyone with a print of it can join this room.',
+  })
+}
+
+// The 8-digit code that lets the main admin move a sticker to another room (server/roomStickers.js)
+export function stickerMoveEmail({ code, sticker, from, to, admin, minutes }) {
+  return adminCodeEmail({
+    subject: `Code to move a QR sticker to ${to}`,
+    title: "Change a QR sticker's room",
+    subtitle: `${from} → ${to}`,
+    request: {
+      html: `${esc(who(admin))} asked to move the QR sticker ${esc(groupsOf(sticker, 4))} from <strong style="color:#0f172a">${esc(from)}</strong> to <strong style="color:#0f172a">${esc(to)}</strong>. Enter this code on the sticker's page to move it:`,
+      text: `${who(admin)} asked to move the QR sticker ${groupsOf(sticker, 4)} from ${from} to ${to}. Enter this code on the sticker's page to move it.`,
+    },
+    groups: groupsOf(code, 4),
+    rule: `Works for ${minutes} minutes, once, for this move only.`,
+    warning: `As soon as the code is entered the sticker opens ${to}, and ${from} no longer has a sticker.`,
+  })
+}
+
+// The 6-digit code that lets the main admin take the room off a sticker: the sticker becomes blank again
+export function stickerUnassignEmail({ code, sticker, place, admin, minutes }) {
+  return adminCodeEmail({
+    subject: `Code to remove ${place} from its QR sticker`,
+    title: 'Remove the room from a QR sticker',
+    subtitle: place,
+    request: {
+      html: `${esc(who(admin))} asked to take <strong style="color:#0f172a">${esc(place)}</strong> off the QR sticker ${esc(groupsOf(sticker, 4))}. Enter this code on the sticker's page to do it:`,
+      text: `${who(admin)} asked to take ${place} off the QR sticker ${groupsOf(sticker, 4)}. Enter this code on the sticker's page to do it.`,
+    },
+    groups: groupsOf(code, 3),
+    rule: `Works for ${minutes} minutes, once, for this sticker only.`,
+    warning: `After the code, you say why the room is coming off and whether the sticker can still be used. Yes: it is blank again and can be registered for any room. No: it is deleted and never works again. ${place} keeps its tenants and payments, but has no sticker.`,
+  })
 }

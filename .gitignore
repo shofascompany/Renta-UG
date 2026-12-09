@@ -5,6 +5,8 @@ dist
 !.env.example
 *.log
 .DS_Store
+# Local VS Code setup (auto-starts the dev server on this computer only)
+.vscode/
 
 # Throwaway browser profile used to take screenshots: never commit a browser profile (it can hold sign-ins)
 docs/_profile/

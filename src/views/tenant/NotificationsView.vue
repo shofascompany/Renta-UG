@@ -3,16 +3,65 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bell, BellOff, Copy, Share2, Trash2, X, MessageCircle, MessageSquare, Mail, Check, Clock, ArrowLeft, AlertCircle,
-  Wallet, ShieldCheck, Sparkles, Info, Wrench, Megaphone, CalendarClock,
+  Wallet, ShieldCheck, Sparkles, Info, Wrench, Megaphone, CalendarClock, EllipsisVertical, CheckCheck,
 } from '@lucide/vue'
 import { useTenant } from '@/composables/useTenant'
+import { useSelect } from '@/composables/useSelect'
+import { useMedia } from '@/composables/useMedia'
+import { askConfirm } from '@/composables/useConfirm'
 import { timeAgo } from '@/utils/format'
+import { holdPage } from '@/lib/pageScroll'
 import AppLink from '@/components/AppLink.vue'
+import DropMenu from '@/components/admin/DropMenu.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import InstallNotice from '@/components/InstallNotice.vue'
+import NotificationPane from '@/components/NotificationPane.vue'
 
 // Tenant inbox, grouped by day. Tap → detail sheet with Copy / Share / Delete.
-const { rental, notifications, unread } = useTenant()
+// Press and hold (or right-click) → selected; then taps select more, and the ⋮ menu deletes them.
+const { rental, id: tenantId, notifications, unread } = useTenant()
 const list = notifications
+const pick = useSelect(() => list.value.map((n) => n.id))
+const plural = (n) => `${n} notification${n === 1 ? '' : 's'}`
+
+// ── ⋮ menu: Mark all as read, Delete all (or Delete selected while some are selected) ──
+const marking = ref(false)
+const menuError = ref('')
+async function markAll(closeMenu) {
+  closeMenu()
+  marking.value = true
+  menuError.value = ''
+  try {
+    await rental.markAllRead(tenantId.value)
+  } catch (e) {
+    menuError.value = e?.message || 'Could not mark them as read. Check your connection and try again.'
+  } finally {
+    marking.value = false
+  }
+}
+async function removePicked(closeMenu) {
+  closeMenu()
+  const ids = pick.ids()
+  const yes = await askConfirm({
+    title: ids.length === 1 ? 'Delete this notification?' : `Delete ${ids.length} notifications?`,
+    text: `${ids.length === 1 ? 'It' : 'They'} will be removed from your notifications.`,
+    confirm: 'Delete', working: 'Deleting…', icon: Trash2,
+    action: () => rental.hideNotifications(ids),
+  })
+  if (!yes) return
+  pick.clear()
+  showToast(ids.length === 1 ? 'Notification deleted' : `${ids.length} notifications deleted`)
+}
+async function removeAll(closeMenu) {
+  closeMenu()
+  const yes = await askConfirm({
+    title: 'Delete all notifications?',
+    text: `All ${plural(list.value.length)} will be removed from your notifications.`,
+    confirm: 'Delete all', working: 'Deleting…', icon: Trash2,
+    action: () => rental.hideAllNotifications(tenantId.value),
+  })
+  if (yes) showToast('All notifications deleted')
+}
 
 const sender = (n) => (n?.title ?? '').replace(/^[\p{Extended_Pictographic}️\s]+/u, '') || 'Renta UG'
 const fullDate = (iso) =>
@@ -23,19 +72,25 @@ const shortTime = (iso) => {
   return today ? d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }) : timeAgo(iso)
 }
 
-// One icon + colour per kind of notification
+// One icon + colour per kind of notification (tone = the reading pane's colour on laptops)
 const kinds = {
-  payment: { label: 'Payment', icon: Wallet, cls: 'k-emerald' },
-  reminder: { label: 'Reminder', icon: CalendarClock, cls: 'k-amber' },
-  rent_due: { label: 'Rent due', icon: AlertCircle, cls: 'k-red' },
-  status: { label: 'Rent status', icon: Info, cls: 'k-sky' },
-  security: { label: 'Security', icon: ShieldCheck, cls: 'k-slate' },
-  welcome: { label: 'Welcome', icon: Sparkles, cls: 'k-brand' },
-  maintenance: { label: 'Maintenance', icon: Wrench, cls: 'k-amber' },
-  general: { label: 'Notice', icon: Megaphone, cls: 'k-brand' },
+  payment: { label: 'Payment', icon: Wallet, cls: 'k-emerald', tone: 'emerald' },
+  reminder: { label: 'Reminder', icon: CalendarClock, cls: 'k-amber', tone: 'amber' },
+  rent_due: { label: 'Rent due', icon: AlertCircle, cls: 'k-red', tone: 'red' },
+  status: { label: 'Rent status', icon: Info, cls: 'k-sky', tone: 'sky' },
+  security: { label: 'Security', icon: ShieldCheck, cls: 'k-slate', tone: 'slate' },
+  welcome: { label: 'Welcome', icon: Sparkles, cls: 'k-brand', tone: 'brand' },
+  maintenance: { label: 'Maintenance', icon: Wrench, cls: 'k-amber', tone: 'amber' },
+  general: { label: 'Notice', icon: Megaphone, cls: 'k-brand', tone: 'brand' },
 }
 const kind = (n) => kinds[n?.type] ?? kinds.general
 const asText = (n) => `Renta UG · ${sender(n)}\n\n${n.body}\n\n${fullDate(n.createdAt)}`
+
+// Laptops: list on the left, the open notification in a reading pane on the right (phones: a sheet)
+const wide = useMedia('(min-width: 1024px)')
+// All / Unread. The one being read stays listed under Unread until another is opened.
+const show = ref('all')
+const shown = computed(() => (show.value === 'unread' ? list.value.filter((n) => !n.read || n.id === viewing.value?.id) : list.value))
 
 // Grouped by day: Today, Yesterday, This week, then by month
 const groups = computed(() => {
@@ -50,7 +105,7 @@ const groups = computed(() => {
     return d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
   }
   const out = []
-  for (const n of list.value) {
+  for (const n of shown.value) {
     const l = label(n.createdAt)
     if (out.at(-1)?.label !== l) out.push({ label: l, items: [] })
     out.at(-1).items.push(n)
@@ -169,52 +224,147 @@ async function remove() {
   }
 }
 
+// Laptops: Delete under the reading pane asks in the app's own "Are you sure?" card
+async function removeFromPane() {
+  const n = viewing.value
+  const yes = await askConfirm({
+    title: 'Delete this notification?',
+    text: 'It will be removed from your notifications.',
+    note: n.body.length > 140 ? `${n.body.slice(0, 140)}…` : n.body,
+    confirm: 'Delete', working: 'Deleting…', icon: Trash2,
+    action: () => rental.hideNotification(n.id),
+  })
+  if (!yes) return
+  if (viewing.value?.id === n.id) close()
+  showToast('Notification deleted')
+}
+
 function onKey(e) {
   if (e.key === 'Escape') close()
 }
-watch(viewing, (v) => {
-  document.body.style.overflow = v ? 'hidden' : ''
-  window[v ? 'addEventListener' : 'removeEventListener']('keydown', onKey)
-}, { immediate: true })
+// Phones: the sheet covers the page, so the page behind it must not scroll
+const sheetOpen = computed(() => Boolean(viewing.value) && !wide.value)
+let giveBack = null
+watch(
+  sheetOpen,
+  (v) => {
+    if (v) giveBack ??= holdPage()
+    else (giveBack?.(), (giveBack = null))
+  },
+  { immediate: true },
+)
+watch(viewing, (v) => window[v ? 'addEventListener' : 'removeEventListener']('keydown', onKey), { immediate: true })
 onBeforeUnmount(() => {
-  document.body.style.overflow = ''
+  giveBack?.()
   window.removeEventListener('keydown', onKey)
   clearTimeout(toastTimer)
 })
 </script>
 
 <template>
-  <!-- Computers: the header stays on the left while the list scrolls on the right (phones: one column) -->
-  <div class="mx-auto max-w-2xl lg:grid lg:max-w-6xl lg:grid-cols-3 lg:items-start lg:gap-6">
+  <!-- Phones: one column, a notification opens in a sheet. Laptops: the header across the top, then the list
+       on the left and the open notification in a reading pane on the right. -->
+  <div class="mx-auto max-w-2xl lg:max-w-none">
     <!-- Header -->
-    <header class="hero relative overflow-hidden rounded-3xl px-6 py-7 text-white sm:px-8 lg:sticky lg:top-24">
+    <header class="hero relative overflow-hidden rounded-3xl px-6 py-7 text-white sm:px-8 lg:py-6">
       <div class="glow" aria-hidden="true" />
-      <div class="relative flex items-center gap-4">
+      <div class="relative flex items-center gap-4" :class="list.length && 'pr-12 lg:pr-0'">
         <span class="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25">
           <Bell class="size-6" />
         </span>
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <h1 class="text-2xl leading-tight font-bold tracking-tight sm:text-3xl">Notifications</h1>
           <p class="mt-0.5 text-sm text-white/80">
-            {{ unread.length ? `${unread.length} new` : "You're all caught up" }}
+            <template v-if="pick.active.value">{{ pick.count.value }} selected</template>
+            <template v-else>
+              <span class="lg:hidden">{{ unread.length ? `${unread.length} new` : "You're all caught up" }}</span>
+              <!-- Laptops: the counts are on the right, so say what is here -->
+              <span class="hidden lg:inline">{{ list.length ? 'Rent reminders, receipts and messages from your landlord' : "You're all caught up" }}</span>
+            </template>
           </p>
         </div>
+        <!-- Laptops: the counts, beside the ⋮ -->
+        <div v-if="list.length" class="hidden items-center gap-2 lg:flex">
+          <span class="hero-stat"><b>{{ unread.length }}</b> new</span>
+          <span class="hero-stat"><b>{{ list.length }}</b> in total</span>
+        </div>
+
+      <!-- ⋮ at the top right (phones: over the corner of the header; laptops: after the counts) -->
+      <div v-if="list.length" class="absolute top-1/2 right-0 z-10 -translate-y-1/2 lg:static lg:translate-y-0">
+        <DropMenu label="Notification options" width="w-64" trigger-class="nt-more">
+          <template #trigger><EllipsisVertical class="size-5" /></template>
+          <template #default="{ close: closeMenu }">
+            <button type="button" class="menu-item" role="menuitem" :disabled="!unread.length || marking" @click="markAll(closeMenu)">
+              <span class="menu-ico bg-brand-50 text-brand-700"><CheckCheck class="size-4" /></span>
+              <span class="flex-1 text-left">
+                Mark all as read
+                <span class="menu-sub">{{ unread.length ? `${unread.length} unread` : 'Nothing unread' }}</span>
+              </span>
+            </button>
+            <template v-if="pick.active.value">
+              <button type="button" class="menu-item menu-item-danger" role="menuitem" @click="removePicked(closeMenu)">
+                <span class="menu-ico"><Trash2 class="size-4" /></span>
+                <span class="flex-1 text-left">
+                  Delete selected
+                  <span class="menu-sub">{{ plural(pick.count.value) }}</span>
+                </span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" @click="closeMenu(); pick.clear()">
+                <span class="menu-ico"><X class="size-4" /></span>
+                <span class="flex-1 text-left">Clear selection</span>
+              </button>
+            </template>
+            <button v-else type="button" class="menu-item menu-item-danger" role="menuitem" @click="removeAll(closeMenu)">
+              <span class="menu-ico"><Trash2 class="size-4" /></span>
+              <span class="flex-1 text-left">
+                Delete all notifications
+                <span class="menu-sub">{{ plural(list.length) }}</span>
+              </span>
+            </button>
+          </template>
+        </DropMenu>
+      </div>
       </div>
     </header>
 
+    <div class="lg:mt-6 lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,27rem)_minmax(0,1fr)]">
+    <div class="min-w-0">
+    <!-- Laptops: All / Unread (level with the top of the reading pane) -->
+    <div v-if="list.length" class="hidden gap-2 lg:flex" role="tablist" aria-label="Show">
+      <button
+        v-for="f in [['all', 'All', list.length], ['unread', 'Unread', unread.length]]"
+        :key="f[0]"
+        type="button"
+        role="tab"
+        :aria-selected="show === f[0]"
+        class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition"
+        :class="show === f[0] ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'"
+        @click="show = f[0]"
+      >{{ f[1] }} <span class="text-xs tabular-nums opacity-60">{{ f[2] }}</span></button>
+    </div>
+
+    <!-- Android / Windows, app not installed yet: pinned at the top until it is -->
+    <div class="empty:hidden lg:mt-4"><InstallNotice /></div>
+    <p v-if="menuError" class="form-error mt-4" role="alert">{{ menuError }}</p>
+
     <!-- List -->
-    <div v-if="list.length" class="mt-2 lg:col-span-2 lg:mt-0 lg:[&>section:first-child>h2]:mt-0">
+    <div v-if="list.length" class="mt-2 lg:mt-0">
+      <p v-if="!shown.length" class="sheet mt-4 px-6 py-10 text-center text-sm text-slate-500">Nothing unread. You're all caught up.</p>
       <section v-for="g in groups" :key="g.label">
-        <h2 class="section-title mt-6">{{ g.label }}</h2>
+        <h2 class="section-title mt-6 lg:mt-5">{{ g.label }}</h2>
         <ul class="sheet nt-list">
           <li v-for="n in g.items" :key="n.id">
             <button
               type="button"
               class="nt-row w-full text-left"
-              :class="!n.read && 'nt-unread'"
-              @click="open(n)"
+              :class="[!n.read && 'nt-unread', wide && viewing?.id === n.id && 'nt-current', pick.has(n.id) && 'nt-picked']"
+              :aria-current="wide && viewing?.id === n.id ? 'true' : undefined"
+              :aria-pressed="pick.active.value ? pick.has(n.id) : undefined"
+              v-bind="pick.row(n.id)"
+              @click="pick.tap(n.id) || open(n)"
             >
-              <span class="kind-icon" :class="kind(n).cls">
+              <span v-if="pick.has(n.id)" class="nt-tick"><Check class="size-5" stroke-width="3" /></span>
+              <span v-else class="kind-icon" :class="kind(n).cls">
                 <component :is="kind(n).icon" class="size-[1.15rem]" />
               </span>
               <span class="row-body min-w-0 flex-1">
@@ -231,23 +381,64 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </section>
+      <p class="mt-4 text-center text-xs text-slate-400">
+        {{
+          pick.active.value
+            ? `${wide ? 'Click' : 'Tap'} notifications to select more, then use ⋮ at the top to delete them`
+            : wide ? 'Right-click a notification (or press and hold it) to select it' : 'Press and hold a notification to select it'
+        }}
+      </p>
     </div>
 
     <!-- Empty -->
-    <div v-else class="sheet mt-6 lg:col-span-2 lg:mt-0">
+    <div v-else class="sheet mt-6 lg:mt-0">
       <EmptyState :icon="BellOff" title="No notifications yet" text="Rent reminders, receipts and messages from your landlord will appear here." />
+    </div>
+    </div>
+
+    <!-- Laptops: reading pane -->
+    <NotificationPane
+      v-if="wide && list.length"
+      class="flex lg:sticky lg:top-24 lg:max-h-[calc(100vh-8rem)]"
+      :item="viewing"
+      :look="kind(viewing)"
+      :from="sender(viewing)"
+      :empty="unread.length ? `You have ${unread.length} new. Click one on the left to read it here.` : 'Click one on the left to read it here.'"
+      @close="close"
+    >
+      <template v-if="viewing" #actions>
+        <RouterLink v-if="aboutRent(viewing)" to="/tenant/payments" class="btn-primary h-11 px-5">See my payments</RouterLink>
+        <button type="button" class="btn-secondary h-11 px-4" @click="copy"><Copy class="size-4" /> Copy</button>
+        <button type="button" class="btn-secondary h-11 px-4" @click="share"><Share2 class="size-4" /> Share</button>
+        <button type="button" class="btn-secondary h-11 border-red-200 px-4 text-red-600! hover:bg-red-50" @click="removeFromPane"><Trash2 class="size-4" /> Delete</button>
+        <!-- No share menu on this computer: pick an app -->
+        <div v-if="mode === 'share'" class="flex w-full flex-wrap items-center gap-2 pt-1">
+          <span class="text-sm text-slate-500">Share with</span>
+          <component
+            :is="s.wa ? AppLink : 'a'"
+            v-for="s in shareLinks"
+            :key="s.label"
+            :href="s.wa ? undefined : s.href"
+            :text="s.wa ? s.text : undefined"
+            class="flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-50"
+            @click="mode = 'view'"
+          ><component :is="s.icon" class="size-4" :class="s.cls" /> {{ s.label }}</component>
+          <button type="button" class="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="Close" @click="mode = 'view'"><X class="size-4" /></button>
+        </div>
+      </template>
+    </NotificationPane>
     </div>
   </div>
 
   <Teleport to="body">
     <Transition enter-active-class="transition-opacity duration-200" leave-active-class="transition-opacity duration-150" enter-from-class="opacity-0" leave-to-class="opacity-0">
-      <div v-if="viewing" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px]" @click="close" />
+      <div v-if="sheetOpen" class="fixed inset-0 z-50 bg-slate-900/50" @click="close" />
     </Transition>
 
-    <!-- Detail sheet -->
+    <!-- Detail sheet (phones) -->
     <Transition name="sheet">
       <div
-        v-if="viewing"
+        v-if="sheetOpen"
         class="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-lg sm:inset-y-0 sm:flex sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
@@ -351,6 +542,35 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .glow { animation: none; }
 }
+/* Laptops: "3 new", "9 in total" on the header */
+.hero-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.8125rem;
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(var(--glass) / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
+}
+.hero-stat b { font-size: 0.95rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+/* The ⋮ button on the header (literal white: the header looks the same in light and dark mode) */
+:deep(.nt-more) {
+  display: flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.95rem;
+  cursor: pointer;
+  color: #fff;
+  background: rgb(var(--glass) / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+  transition: background-color 0.15s ease;
+}
+:deep(.nt-more:hover),
+:deep(.nt-more[aria-expanded='true']) { background: rgb(var(--glass) / 0.26); }
 
 /* Kind icons: soft gradient discs */
 .kind-icon {

@@ -1,13 +1,21 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import AgreementsPanel from '@/components/AgreementsPanel.vue'
 import { MapPin, BedDouble, Bath, Wallet, Phone, Mail, MessageCircle, Home, Building2, User, DoorOpen, ChevronRight } from '@lucide/vue'
 import { useTenant } from '@/composables/useTenant'
 import { formatUGX } from '@/utils/format'
 import AppLink from '@/components/AppLink.vue'
 
 // My home: information about the house and the landlord. Nothing else.
-const { rental, property } = useTenant()
+const { rental, property, tenant } = useTenant()
 const owner = computed(() => rental.owner)
+// The house photo the landlord added (private: a link that works for an hour)
+const photo = ref(null)
+watch(
+  () => property.value?.photoPath,
+  async (p) => (photo.value = p ? await rental.fileUrl('property-photos', p) : null),
+  { immediate: true },
+)
 
 const facts = computed(() => [
   { icon: Building2, label: 'Type', value: property.value?.type, capitalize: true },
@@ -51,6 +59,7 @@ const whatsapp = computed(() => {
     <section class="rise mt-6 lg:col-start-1 lg:row-start-1 lg:mt-0" style="--d: 80ms">
       <h2 class="section-title">Property information</h2>
       <div class="sheet p-3 sm:p-4">
+        <img v-if="photo" :src="photo" :alt="`Photo of ${property.name}`" class="mb-3 aspect-[16/9] w-full rounded-2xl object-cover" />
         <!-- Rent: the headline figure -->
         <div class="rent-tile flex items-center justify-between gap-3 rounded-2xl px-4 py-3.5">
           <div class="flex items-center gap-3">
@@ -71,6 +80,9 @@ const whatsapp = computed(() => {
         </dl>
       </div>
     </section>
+
+    <!-- Their signed tenancy agreement (when the landlord has added one) -->
+    <AgreementsPanel v-if="tenant" :tenant-id="tenant.id" class="rise mt-6 lg:col-start-1 lg:mt-0" style="--d: 120ms" />
 
     <!-- Landlord information -->
     <section v-if="owner" class="rise mt-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0" style="--d: 160ms">
@@ -110,7 +122,7 @@ const whatsapp = computed(() => {
         >
           <a v-if="owner.phone" :href="`tel:${owner.phone}`" class="action action-primary"><Phone class="size-4.5" /> Call</a>
           <AppLink v-if="whatsapp" :phone="whatsapp" class="action"><MessageCircle class="size-4.5 text-emerald-600" /> WhatsApp</AppLink>
-          <a :href="`mailto:${owner.email}`" class="action"><Mail class="size-4.5 text-sky-600" /> Email</a>
+          <AppLink app="gmail" :email="owner.email" subject="Rent · Renta UG" class="action"><Mail class="size-4.5 text-sky-600" /> Email</AppLink>
         </div>
       </div>
     </section>

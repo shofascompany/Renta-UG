@@ -7,6 +7,7 @@ import { useFilter } from '@/composables/useFilter'
 import { describeAgent } from '@/lib/device'
 import { prettyPhone } from '@/lib/phone'
 import { moveDay } from '@/utils/exactTime'
+import { tierName } from '@/stores/billing'
 import { searcher } from '@/lib/search'
 import { formatDate, formatUGX, timeAgo } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
@@ -68,7 +69,7 @@ function facts(a) {
           ['Tenants', l.tenants],
           ['Collected', formatUGX(l.collected)],
           ['Unpaid rent', formatUGX(owedTo(a))],
-          ['Subscription', l.exempt ? 'Free for life' : l.until ? `${l.tier === 'big' ? 'Big scale' : 'Small scale'}${l.plan ? `, ${l.plan}` : ''} · until ${formatDate(moveDay(l.until, 1))}` : 'Not paid yet'],
+          ['Subscription', l.exempt ? 'Free for life' : l.until ? `${tierName(l.tier)}${l.plan ? `, ${l.plan}` : ''} · until ${formatDate(moveDay(l.until, 1))}` : 'Not paid yet'],
           ...(l.plannedUnits ? [['Plans to register', `${l.plannedUnits} houses and rooms`]] : []),
         ]
       : []),

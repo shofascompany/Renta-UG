@@ -1,7 +1,9 @@
 <script setup>
-import { computed } from 'vue'
-import { Download, Wallet, Percent, AlertCircle, TrendingUp, Table2, BarChart3 } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { Download, Wallet, Percent, AlertCircle, TrendingUp, Table2, BarChart3, FileText, Loader2 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
+import { useAuthStore } from '@/stores/auth'
+import { downloadPDF } from '@/lib/pdfReport'
 import { useFilter } from '@/composables/useFilter'
 import { useRentAnalytics, compactUGX, longMonth, downloadCSV } from '@/composables/useRentAnalytics'
 import { formatUGX, formatDate, formatPeriod } from '@/utils/format'
@@ -38,41 +40,77 @@ const houses = computed(() =>
 )
 const aging = computed(() => a.aging.value.map((b) => ({ label: b.label, sub: b.count ? `${b.count} charge${b.count === 1 ? '' : 's'}` : '', value: b.value })))
 
-// ── Exports ──
+// ── Exports: CSV (Excel, Google Sheets) or PDF (to print or send) ──
+const auth = useAuthStore()
 const stamp = () => new Date().toLocaleDateString('en-CA')
-function exportMonthly() {
-  downloadCSV(`renta-monthly-report-${stamp()}.csv`, [
-    { label: 'Month', value: (m) => longMonth(m.period) },
-    { label: 'Billed (UGX)', value: (m) => m.billed },
-    { label: 'Collected (UGX)', value: (m) => m.collected },
-    { label: 'Unpaid (UGX)', value: (m) => m.billed - m.collected },
-    { label: 'Collection rate (%)', value: (m) => m.rate },
-  ], months.value)
+const sum = (rows, f) => rows.reduce((s, r) => s + (Number(f(r)) || 0), 0).toLocaleString('en-US')
+const pdfBusy = ref('')
+const pdfError = ref('')
+// One export, either format. The PDF gets a title, the landlord's name and a totals row.
+async function save(kind, format) {
+  const r = REPORTS[kind]()
+  if (format === 'csv') return downloadCSV(`${r.file}-${stamp()}.csv`, r.columns, r.rows)
+  pdfError.value = ''
+  pdfBusy.value = kind
+  try {
+    await downloadPDF(`${r.file}-${stamp()}.pdf`, { title: r.title, subtitle: r.subtitle, owner: auth.user?.name, columns: r.columns, rows: r.rows, totals: r.totals })
+  } catch (e) {
+    pdfError.value = `Could not make the PDF: ${e.message}`
+  } finally {
+    pdfBusy.value = ''
+  }
 }
-function exportPayments() {
-  const rows = [...rental.payments].sort((x, y) => y.period.localeCompare(x.period))
-  downloadCSV(`renta-payments-${stamp()}.csv`, [
-    { label: 'Month', value: (p) => formatPeriod(p.period) },
-    { label: 'Tenant', value: (p) => rental.tenantById(p.tenantId)?.name ?? '' },
-    { label: 'House', value: (p) => rental.placeName(p.propertyId) },
-    { label: 'Rent (UGX)', value: (p) => p.amount },
-    { label: 'Paid (UGX)', value: (p) => p.amountPaid },
-    { label: 'Balance (UGX)', value: (p) => p.balance },
-    { label: 'Due date', value: (p) => p.dueDate },
-    { label: 'Paid on', value: (p) => (p.paidAt ? formatDate(p.paidAt) : '') },
-    { label: 'Method', value: (p) => p.method ?? '' },
-    { label: 'Reference', value: (p) => p.reference ?? '' },
-    { label: 'Status', value: (p) => p.status },
-  ], rows)
+const REPORTS = {
+  monthly: () => {
+    const columns = [
+      { label: 'Month', value: (m) => longMonth(m.period) },
+      { label: 'Billed (UGX)', value: (m) => m.billed },
+      { label: 'Collected (UGX)', value: (m) => m.collected },
+      { label: 'Unpaid (UGX)', value: (m) => m.billed - m.collected },
+      { label: 'Collection rate (%)', value: (m) => m.rate },
+    ]
+    const rows = months.value
+    return {
+      file: 'renta-monthly-report', title: 'Monthly rent report', subtitle: `Last ${range.value} months`, columns, rows,
+      totals: ['Total', sum(rows, (m) => m.billed), sum(rows, (m) => m.collected), sum(rows, (m) => m.billed - m.collected), `${totals.value.rate}%`],
+    }
+  },
+  payments: () => {
+    const columns = [
+      { label: 'Month', value: (p) => formatPeriod(p.period) },
+      { label: 'Tenant', value: (p) => rental.tenantById(p.tenantId)?.name ?? '' },
+      { label: 'House', value: (p) => rental.placeName(p.propertyId) },
+      { label: 'Rent (UGX)', value: (p) => p.amount },
+      { label: 'Paid (UGX)', value: (p) => p.amountPaid },
+      { label: 'Balance (UGX)', value: (p) => p.balance },
+      { label: 'Due date', value: (p) => p.dueDate },
+      { label: 'Paid on', value: (p) => (p.paidAt ? formatDate(p.paidAt) : '') },
+      { label: 'Method', value: (p) => p.method ?? '' },
+      { label: 'Reference', value: (p) => p.reference ?? '' },
+      { label: 'Status', value: (p) => p.status },
+    ]
+    const rows = [...rental.payments].sort((x, y) => y.period.localeCompare(x.period))
+    return {
+      file: 'renta-payments', title: 'All rent charges and payments', subtitle: `${rows.length} rent charges`, columns, rows,
+      totals: ['Total', '', '', sum(rows, (p) => p.amount), sum(rows, (p) => p.amountPaid), sum(rows, (p) => p.balance), '', '', '', '', ''],
+    }
+  },
+  houses: () => {
+    const columns = [
+      { label: 'House', value: (h) => h.label },
+      { label: 'Collected (UGX)', value: (h) => h.value },
+      { label: 'Unpaid (UGX)', value: (h) => h.owed },
+      { label: 'Occupied', value: (h) => (h.occupied ? 'Yes' : 'No') },
+    ]
+    const rows = a.byHouse.value
+    return {
+      file: 'renta-income-by-house', title: 'Income per house', subtitle: 'Everything collected so far', columns, rows,
+      totals: ['Total', sum(rows, (h) => h.value), sum(rows, (h) => h.owed), ''],
+    }
+  },
 }
-function exportHouses() {
-  downloadCSV(`renta-income-by-house-${stamp()}.csv`, [
-    { label: 'House', value: (h) => h.label },
-    { label: 'Collected (UGX)', value: (h) => h.value },
-    { label: 'Unpaid (UGX)', value: (h) => h.owed },
-    { label: 'Occupied', value: (h) => (h.occupied ? 'Yes' : 'No') },
-  ], a.byHouse.value)
-}
+const exportMonthly = () => save('monthly', 'csv')
+const exportHouses = () => save('houses', 'csv')
 </script>
 
 <template>
@@ -157,20 +195,24 @@ function exportHouses() {
     </div>
 
     <!-- Downloads -->
-    <Panel class="mt-6" title="Download your data" subtitle="CSV files open in Excel or Google Sheets">
+    <Panel class="mt-6" title="Download your data" subtitle="PDF to print or send · CSV opens in Excel or Google Sheets">
       <div class="grid gap-3 sm:grid-cols-3">
-        <button v-for="d in [
-          { label: 'Monthly report', sub: `Billed, collected, rate · ${range} months`, run: exportMonthly },
-          { label: 'All payments', sub: `${rental.payments.length} rent charges with status`, run: exportPayments },
-          { label: 'Income per house', sub: `${rental.properties.length} houses`, run: exportHouses },
-        ]" :key="d.label" class="flex items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition hover:border-brand-200 hover:bg-brand-50/40" @click="d.run">
-          <span class="icon-disc disc-brand"><Download class="size-5" /></span>
-          <span class="min-w-0">
-            <span class="block font-semibold text-slate-900">{{ d.label }}</span>
-            <span class="block truncate text-xs text-slate-500">{{ d.sub }}</span>
-          </span>
-        </button>
+        <div v-for="d in [
+          { kind: 'monthly', label: 'Monthly report', sub: `Billed, collected, rate · ${range} months` },
+          { kind: 'payments', label: 'All payments', sub: `${rental.payments.length} rent charges with status` },
+          { kind: 'houses', label: 'Income per house', sub: `${rental.properties.length} houses` },
+        ]" :key="d.kind" class="rounded-xl border border-slate-200 p-4">
+          <p class="font-semibold text-slate-900">{{ d.label }}</p>
+          <p class="truncate text-xs text-slate-500">{{ d.sub }}</p>
+          <div class="mt-3 grid grid-cols-2 gap-2">
+            <button type="button" class="btn-primary h-9 rounded-lg text-sm" :disabled="pdfBusy === d.kind" @click="save(d.kind, 'pdf')">
+              <Loader2 v-if="pdfBusy === d.kind" class="size-4 animate-spin" /><FileText v-else class="size-4" /> PDF
+            </button>
+            <button type="button" class="btn-secondary h-9 rounded-lg text-sm" @click="save(d.kind, 'csv')"><Download class="size-4" /> CSV</button>
+          </div>
+        </div>
       </div>
+      <p v-if="pdfError" class="form-error mt-3" role="alert">{{ pdfError }}</p>
     </Panel>
   </div>
 </template>

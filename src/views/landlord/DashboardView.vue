@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import {
   Wallet, Building2, Banknote, CalendarCheck, DoorOpen, ChevronRight, CalendarClock, ArrowDownLeft, BarChart3, Plus, History, Trophy,
   Smartphone, House, UserCog, Send, AlertCircle,
@@ -14,6 +14,7 @@ import PayStatus from '@/components/PayStatus.vue'
 import ColumnChart from '@/components/charts/ColumnChart.vue'
 import RankBars from '@/components/charts/RankBars.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import RotatingText from '@/components/RotatingText.vue'
 
 // Landlord overview: total revenue, the best house, cash vs mobile money, properties,
 // how long each tenant has left, and what needs action. Every row opens its details.
@@ -41,14 +42,6 @@ const lines = computed(() => {
   out.push('Tap any row below to see its full details.')
   return out
 })
-const lineIndex = ref(0)
-const line = computed(() => lines.value[lineIndex.value % lines.value.length])
-let lineTimer = null
-onMounted(() => {
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  lineTimer = setInterval(() => (lineIndex.value += 1), 4000)
-})
-onBeforeUnmount(() => clearInterval(lineTimer))
 const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
 
 const chart = computed(() =>
@@ -125,9 +118,11 @@ const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 
       <!-- Greeting -->
       <h1 class="mt-2 text-2xl leading-tight font-bold tracking-tight sm:text-3xl">Hello, {{ fullName || 'there' }}</h1>
       <div class="relative mt-1.5 h-6 overflow-hidden sm:h-7" aria-live="polite">
-        <Transition name="line">
-          <p :key="line" class="absolute inset-x-0 truncate text-sm text-white/80 sm:text-base">{{ line }}</p>
-        </Transition>
+        <RotatingText v-slot="{ item }" :items="lines" :every="4000" still-when-reduced-motion>
+          <Transition name="line">
+            <p :key="item" class="absolute inset-x-0 truncate text-sm text-white/80 sm:text-base">{{ item }}</p>
+          </Transition>
+        </RotatingText>
       </div>
 
       <div class="mt-4 grid grid-cols-2 gap-2 sm:mt-6 sm:max-w-md sm:gap-3">

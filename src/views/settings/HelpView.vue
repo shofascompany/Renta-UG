@@ -1,20 +1,28 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { searcher } from '@/lib/search'
-import { LifeBuoy, Search, Phone, Mail, MessageCircle, ChevronDown, Rocket, Wallet, Building2, Users, CalendarClock, UserCog, Wrench, Crown, Home, ShieldCheck } from '@lucide/vue'
+import { LifeBuoy, Search, Phone, Mail, MessageCircle, ChevronDown, ChevronRight, Compass, Rocket, Wallet, Building2, Users, CalendarClock, UserCog, Wrench, Crown, Home, ShieldCheck } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { useBillingStore } from '@/stores/billing'
+import { useRentalStore } from '@/stores/rental'
 import { formatUGX } from '@/utils/format'
+import { replayOnboarding } from '@/lib/onboarding'
 import SettingsSubpage from '@/components/SettingsSubpage.vue'
 import AppLink from '@/components/AppLink.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 // Help & support: step-by-step guides and answers for the signed-in kind of account, with a search
-// box, plus the ways to reach Renta UG. Replaces the old welcome / guided tours.
+// box, plus the ways to reach Renta UG. "Take the tour again" replays the welcome screens and guided tour.
 const auth = useAuthStore()
 const billing = useBillingStore()
+const rental = useRentalStore()
 const CONTACT = { phone: '0726 128782', phoneIntl: '+256726128782', email: 'rentaugcompany@gmail.com' }
 
+// The tour shows the app's pages, so it's offered once the account is open: a landlord's subscription is
+// active, a tenant is connected to their house
+const canTour = computed(() =>
+  auth.isLandlord ? !(billing.loaded && !billing.unavailable && !billing.mine.active) : Boolean(rental.tenantForUser(auth.user?.id)?.propertyId),
+)
 const p = computed(() => billing.settings.prices)
 const max = computed(() => billing.settings.smallMaxUnits)
 
@@ -173,8 +181,10 @@ const tenantTopics = computed(() => [
       {
         q: 'How do I create my account?',
         steps: [
-          'Tap Sign up and enter your name, email and a password.',
-          'We email you a 6-character code. Enter it to finish. Not there? Check your Spam or Promotions folder.',
+          'Tap Get started and enter your email.',
+          'Choose a password and type it again to confirm. Your account is ready straight away.',
+          'Or tap Continue with Google instead: no password needed. If your email already has a Renta account, enter its password once and Google is linked to it.',
+          'Change your name and add your phone number any time in Settings → Account.',
         ],
       },
       {
@@ -322,6 +332,16 @@ const shown = computed(() => {
       <Search class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-slate-400" />
       <input v-model="query" type="search" class="input pl-10" placeholder="Search help, e.g. “pay”, “code”, “password”" />
     </div>
+
+    <!-- The welcome screens and guided tour, again -->
+    <button v-if="canTour && !query.trim()" type="button" class="sheet flex w-full items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-slate-50" @click="replayOnboarding">
+      <span class="icon-tile tile-teal size-10! shrink-0 rounded-xl!"><Compass class="size-5" /></span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-[15px] font-medium text-slate-900">Take the tour again</span>
+        <span class="block text-sm text-slate-500">A quick walk through the app, screen by screen.</span>
+      </span>
+      <ChevronRight class="size-5 shrink-0 text-slate-400" />
+    </button>
 
     <section v-for="t in shown" :key="t.title">
       <h2 class="section-title flex items-center gap-2.5">

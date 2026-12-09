@@ -52,9 +52,8 @@ defineProps({
 .glass {
   --color-white: #fff;
   color: #fff;
-  background: rgb(var(--glass) / 0.09);
+  background: rgb(var(--glass) / 0.12);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
-  backdrop-filter: blur(6px);
 }
 .glass .label { color: rgb(255 255 255 / 0.65); }
 .glass .hint, .glass .arrow { color: rgb(255 255 255 / 0.6); }

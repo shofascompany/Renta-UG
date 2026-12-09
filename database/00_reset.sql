@@ -60,3 +60,4 @@ drop function if exists public.admin_archive_and_clear(uuid, text) cascade;
 drop table if exists public.email_verifications cascade;
 drop table if exists public.signup_sources cascade;
 drop table if exists public.web_installs, public.site_visitors, public.site_visit_days, public.app_ratings, public.app_rating_asks, public.app_devices, public.site_visits cascade;
+drop table if exists public.room_code_changes, public.room_stickers, public.room_sticker_batches, public.room_sticker_requests, public.room_sticker_checks, public.room_codes_retired, public.renta_once cascade;

@@ -90,7 +90,7 @@
   <div class="cover-shot"><img src="screens/landing.jpg" alt="Renta UG landing page" /></div>
   <div class="meta">
     <div><b>Version 1.0</b>November 2026</div>
-    <div><b>rentaug.netlify.app</b>Web · Android · iPhone</div>
+    <div><b>rentaug.store</b>Web · Android · iPhone</div>
     <div><b>Made in Uganda</b>0726 128782 · rentaugcompany@gmail.com</div>
   </div>
 </div></div>
@@ -176,7 +176,7 @@
 <h3>Typical journeys</h3>
 <div class="grid2">
   <div class="card"><h4>A new landlord</h4><p>Registered by Renta UG → signs in with email/phone → creates a password → says the business size → chooses a package → pays → Renta UG confirms → adds properties, rooms, mobile money numbers and tenants.</p></div>
-  <div class="card"><h4>A new tenant</h4><p>Signs up with an emailed code → enters the landlord's connection code → pays rent (all or part) → the landlord confirms → rental time and receipts appear.</p></div>
+  <div class="card"><h4>A new tenant</h4><p>Signs up with an email and a password → enters the landlord's connection code → pays rent (all or part) → the landlord confirms → rental time and receipts appear.</p></div>
 </div>
 </section>
 
@@ -185,7 +185,7 @@
 <h2><span class="n">3</span>The public website</h2>
 <p>The landing page explains Renta UG to visitors and leads to sign up or sign in. Public pages always show in light colours; dark mode applies inside the app only.</p>
 <figure>
-  <div class="browser"><div class="bar"><i></i><i></i><i></i><span>rentaug.netlify.app</span></div><img src="screens/landing.jpg" alt="Landing page" /></div>
+  <div class="browser"><div class="bar"><i></i><i></i><i></i><span>rentaug.store</span></div><img src="screens/landing.jpg" alt="Landing page" /></div>
   <figcaption>Landing page on a computer: headline, the three promises (convenience, security, accuracy) and the two main buttons.</figcaption>
 </figure>
 <h3>Sections of the landing page</h3>
@@ -212,9 +212,9 @@
 </div>
 <h3>Tenant sign-up</h3>
 <ol class="steps">
-  <li>Enter full name, email and a password (at least 8 characters).</li>
-  <li>Renta UG emails a 6-character code, valid 20 minutes (check Spam/Promotions).</li>
-  <li>Enter the code: the account is created only now, so nobody can register an email they don't own.</li>
+  <li>Enter an email. A registered email goes on to log in.</li>
+  <li>A new email: choose a password (at least 8 characters, with a letter, a number and a special character) and type it again.</li>
+  <li>The account is created at once (no emailed code) and the welcome tour starts. The name starts as a guess from the email and can be changed in Settings.</li>
 </ol>
 <h3>First sign-in (landlords and tenants given app access)</h3>
 <ol class="steps">
@@ -501,7 +501,7 @@
   <div class="card"><h4>Browser write limits</h4><p>Payments, receipts and rental time are written only by database functions. Tenant rows accept only the fields the app edits. Notices are plain (1–1,000 characters): no fake confirmations. Sizes are limited.</p></div>
   <div class="card"><h4>Checked money actions</h4><p>Confirming, recording and subscriptions run in database functions that check the caller and every amount and date.</p></div>
   <div class="card"><h4>Code and keys</h4><p>Only minified code is published, with no source maps. Secret keys live only in server functions, never in the browser.</p></div>
-  <div class="card"><h4>Browser protection</h4><p>Strict Content-Security-Policy (no inline or outside scripts), HTTPS only, no framing, no type sniffing, limited browser permissions.</p></div>
+  <div class="card"><h4>Browser protection</h4><p>Strict Content-Security-Policy (no inline scripts; the only outside script is Google's sign-in button), HTTPS only, no framing, no type sniffing, limited browser permissions.</p></div>
   <div class="card"><h4>Accounts</h4><p>Passwords stored only scrambled; emailed sign-up codes; new-device alerts; rate-limited phone sign-in; the permanent account is protected in the database.</p></div>
 </div>
 <div class="box warn">Any website's code is downloaded by the browser that runs it. What protects Renta UG is that the code holds no secrets and the database refuses everything a person is not allowed to do.</div>

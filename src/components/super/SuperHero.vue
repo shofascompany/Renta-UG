@@ -1,7 +1,7 @@
 <script setup>
 // Main admin page header: a deep gradient banner on every screen size.
 //   eyebrow / title / subtitle, actions in the default slot, an optional #stats row underneath,
-//   and #back for a back link above the title.
+//   #back for a back link above the title, and #corner for a small button in the top right corner (e.g. a ⋮ menu).
 defineProps({ eyebrow: String, title: String, subtitle: String, tone: { type: String, default: 'teal' } }) // teal | violet | amber | sky
 </script>
 
@@ -10,10 +10,11 @@ defineProps({ eyebrow: String, title: String, subtitle: String, tone: { type: St
     <div class="grid-bg" aria-hidden="true" />
     <div class="orb" aria-hidden="true" />
     <div class="orb orb-2" aria-hidden="true" />
+    <div v-if="$slots.corner" class="absolute top-4 right-4 z-10 sm:top-5 sm:right-5"><slot name="corner" /></div>
     <div class="relative">
       <slot name="back" />
       <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div class="min-w-0">
+        <div class="min-w-0" :class="$slots.corner && 'pr-12'">
           <p v-if="eyebrow" class="chip inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 text-[11px] font-semibold tracking-[0.14em] uppercase">
             <span class="dot" /> {{ eyebrow }}
           </p>

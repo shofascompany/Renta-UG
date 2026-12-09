@@ -38,14 +38,21 @@ export function useRentAnalytics() {
   const rental = useRentalStore()
   const today = () => new Date().toLocaleDateString('en-CA')
 
-  // Billed vs collected per rent month
-  const byMonth = (count) =>
-    lastPeriods(count).map((period) => {
-      const charges = rental.payments.filter((p) => p.period === period)
-      const billed = charges.reduce((s, p) => s + p.amount, 0)
-      const collected = charges.reduce((s, p) => s + p.amountPaid, 0)
+  // Billed vs collected per rent month (every payment is read once, not once per month)
+  const byMonth = (count) => {
+    const periods = lastPeriods(count)
+    const sums = new Map(periods.map((p) => [p, { billed: 0, collected: 0 }]))
+    for (const p of rental.payments) {
+      const s = sums.get(p.period)
+      if (!s) continue
+      s.billed += p.amount
+      s.collected += p.amountPaid
+    }
+    return periods.map((period) => {
+      const { billed, collected } = sums.get(period)
       return { period, label: shortMonth(period), billed, collected, rate: billed ? Math.round((collected / billed) * 100) : 0 }
     })
+  }
   const months6 = computed(() => byMonth(6))
   const months12 = computed(() => byMonth(12))
 
@@ -102,21 +109,22 @@ export function useRentAnalytics() {
     return buckets
   })
 
-  // Income per house (everything collected so far)
-  const byHouse = computed(() =>
-    rental.properties
-      .map((h) => {
-        const charges = rental.payments.filter((p) => p.propertyId === h.id)
-        return {
-          id: h.id,
-          label: rental.placeName(h.id),
-          value: charges.reduce((s, p) => s + p.amountPaid, 0),
-          owed: rental.unpaidMonths.filter((m) => m.propertyId === h.id).reduce((s, m) => s + m.amount, 0),
-          occupied: Boolean(rental.tenantForProperty(h.id)),
-        }
-      })
-      .sort((a, b) => b.value - a.value),
-  )
+  // Income per house (everything collected so far). The unpaid rent is added up per house in one pass
+  // (not once per house over every unpaid month).
+  const byHouse = computed(() => {
+    const owedBy = new Map()
+    for (const m of rental.unpaidMonths) owedBy.set(m.propertyId, (owedBy.get(m.propertyId) ?? 0) + m.amount)
+    const charges = rental.paymentsByProperty
+    return rental.properties
+      .map((h) => ({
+        id: h.id,
+        label: rental.placeName(h.id),
+        value: (charges.get(h.id) ?? []).reduce((s, p) => s + p.amountPaid, 0),
+        owed: owedBy.get(h.id) ?? 0,
+        occupied: Boolean(rental.tenantForProperty(h.id)),
+      }))
+      .sort((a, b) => b.value - a.value)
+  })
 
   // Tenants who owe rent, biggest first. Same answer as every "Not paid" / "Part paid" label in the app
   // (utils/payState.js), so a tenant who has never paid, or whose paid time has ended, is listed too.
@@ -133,7 +141,7 @@ export function useRentAnalytics() {
 
   // Every amount received, newest first (receipts when available, else paid charges)
   const revenue = computed(() => {
-    const payment = (id) => rental.payments.find((p) => p.id === id)
+    const payment = rental.paymentById // instant lookup (was a search of every payment, for every receipt)
     const fromReceipts = rental.payment_receipts.map((r) => {
       const p = payment(r.paymentId)
       return { id: r.id, paymentId: r.paymentId, tenantId: r.tenantId, propertyId: p?.propertyId, period: p?.period, amount: r.amount, method: r.method, reference: r.reference, note: r.note, at: r.receivedAt }

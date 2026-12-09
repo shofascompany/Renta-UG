@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { Apple, ChevronRight, Download, Globe, Laptop, LogIn, Monitor, MonitorSmartphone, RefreshCw, Smartphone, TriangleAlert, Users } from '@lucide/vue'
+import { Apple, ChevronRight, Download, Globe, Laptop, LogIn, Monitor, MonitorSmartphone, QrCode, RefreshCw, Smartphone, TriangleAlert, Users } from '@lucide/vue'
 import { SITE } from '@/lib/site'
 import { prettyPhone } from '@/lib/phone'
 import { searcher } from '@/lib/search'
@@ -65,7 +65,7 @@ const systems = computed(() => {
 
 // ── The records ──
 const tab = useFilter('tab', 'downloads', ['downloads', 'visits', 'installed'])
-const who = useFilter('who', 'all', ['all', 'landlord', 'tenant', 'out'])
+const who = useFilter('who', 'all', ['all', 'landlord', 'tenant', 'out', 'qr'])
 const query = useFilter('q', '')
 const moment = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: dayOf(iso).slice(0, 4) === dayOf(new Date()).slice(0, 4) ? undefined : 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
 const roleName = { landlord: 'Landlord', tenant: 'Tenant' }
@@ -84,11 +84,16 @@ const downloads = computed(() => {
 const visits = computed(() => {
   const hit = searcher(query.value)
   return (details.value?.visits ?? [])
-    .filter((v) => who.value === 'all' || (who.value === 'out' ? !v.signedInAt : v.role === who.value))
+    .filter((v) => who.value === 'all' || (who.value === 'out' ? !v.signedInAt : who.value === 'qr' ? v.via === 'qr' : v.role === who.value))
     .map((v) => ({
-      id: v.id, to: pageOf(v), icon: v.signedInAt ? LogIn : (SYSTEMS[v.system] ?? SYSTEMS.other).icon, tone: v.signedInAt ? 'disc-sky' : 'disc-slate',
+      id: v.id, to: pageOf(v), icon: v.via === 'qr' ? QrCode : v.signedInAt ? LogIn : (SYSTEMS[v.system] ?? SYSTEMS.other).icon,
+      tone: v.via === 'qr' ? 'disc-emerald' : v.signedInAt ? 'disc-sky' : 'disc-slate',
       title: v.signedInAt ? (v.userId ? v.name || 'No name' : 'Deleted account') : 'Visitor',
-      sub: [v.signedInAt ? `${roleName[v.role] ?? 'Account'} · signed in on the website` : 'Not signed in', (SYSTEMS[v.system] ?? SYSTEMS.other).label].join(' · '),
+      sub: [
+        v.signedInAt ? `${roleName[v.role] ?? 'Account'} · signed in on the website` : 'Not signed in',
+        v.via === 'qr' && 'came from a room QR code',
+        (SYSTEMS[v.system] ?? SYSTEMS.other).label,
+      ].filter(Boolean).join(' · '),
       note: v.device, at: v.at, end: '',
     }))
     .filter((v) => hit(v.title, v.sub, v.note))
@@ -100,15 +105,20 @@ const installed = computed(() => {
     .filter((x) => hit(x.title, x.sub, x.note))
 })
 const rows = computed(() => ({ downloads, visits, installed })[tab.value].value)
-const choices = computed(() => (tab.value === 'visits' ? [['all', 'Everyone'], ['landlord', 'Landlords'], ['tenant', 'Tenants'], ['out', 'Not signed in']] : [['all', 'Everyone'], ['landlord', 'Landlords'], ['tenant', 'Tenants']]))
+const choices = computed(() => (tab.value === 'visits' ? [['all', 'Everyone'], ['landlord', 'Landlords'], ['tenant', 'Tenants'], ['out', 'Not signed in'], ['qr', 'From a QR code']] : [['all', 'Everyone'], ['landlord', 'Landlords'], ['tenant', 'Tenants']]))
 function open(t) {
   tab.value = t
-  if (t !== 'visits' && who.value === 'out') who.value = 'all'
+  if (t !== 'visits' && ['out', 'qr'].includes(who.value)) who.value = 'all'
+}
+function qrRecords() {
+  open('visits')
+  who.value = 'qr'
 }
 
 const HOW = [
   { icon: Globe, title: 'Visit', text: `Someone opens ${HOST} in a browser, on any phone or computer. Coming back after half an hour away is a new visit.` },
   { icon: LogIn, title: 'Signing in on the website', text: 'Still a visit, also on Android. The visit then shows who signed in. iPhone, Windows and Mac are always visits.' },
+  { icon: QrCode, title: 'From a room QR code', text: 'A visit that started by scanning a house or room QR code (or opening its link). If they then sign up or sign in, the visit shows who.' },
   { icon: Download, title: 'Download', text: 'An account signs in inside the Android app. One phone is one download, however many accounts use it.' },
   { icon: MonitorSmartphone, title: 'Installed, not signed in', text: 'Android reported that the app was installed, but no account has signed in there. It becomes a download when one does.' },
 ]
@@ -166,6 +176,15 @@ const HOW = [
         <p class="w-24 text-right text-sm text-slate-500"><span class="text-lg font-bold text-slate-900 tabular-nums">{{ num(p.visits) }}</span> visit{{ Number(p.visits) === 1 ? '' : 's' }}</p>
       </div>
     </div>
+    <button type="button" class="sheet qr-row mt-3 flex w-full items-center gap-3.5 px-4 py-4 text-left transition-colors hover:bg-slate-50 sm:px-5" @click="qrRecords">
+      <span class="icon-tile tile-teal"><QrCode class="size-[1.3rem]" /></span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-medium text-slate-900">From room QR codes</span>
+        <span class="mt-0.5 block text-xs text-slate-500">Last 30 days · {{ num(site?.qrSignedIn) }} signed up or signed in · {{ num(site?.qrToday) }} today</span>
+      </span>
+      <span class="text-right text-sm text-slate-500"><span class="text-lg font-bold text-slate-900 tabular-nums">{{ num(site?.qrVisits) }}</span> visit{{ Number(site?.qrVisits) === 1 ? '' : 's' }}</span>
+      <ChevronRight class="size-4 shrink-0 text-slate-300" />
+    </button>
     <div class="sheet mt-3 divide-y divide-slate-100">
       <p class="px-4 py-3 text-xs font-semibold text-slate-500 sm:px-5">Visits by system · last 30 days</p>
       <div v-for="s in systems" :key="s.key" class="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">

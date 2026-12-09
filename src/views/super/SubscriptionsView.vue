@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { Crown, Clock, CircleCheck, CircleX, CirclePlus, Settings2, Search, Wallet, Users, Hourglass, Lock, Save, Banknote } from '@lucide/vue'
-import { useBillingStore, subscriptionStatus, paidWith } from '@/stores/billing'
+import { useBillingStore, subscriptionStatus, paidWith, tierName, yearlyFromMonthly, YEARLY_DISCOUNT } from '@/stores/billing'
 import CashSubscriptionModal from '@/components/super/CashSubscriptionModal.vue'
 import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
@@ -24,10 +24,9 @@ const rows = computed(() =>
   rental.landlords.map((l) => ({
     ...l,
     sub: subscriptionStatus(l.subscriptionUntil, l.subscriptionPlan, { tier: l.subscriptionTier, exempt: l.subscriptionExempt, clock: l.subscriptionClock }),
-    units: rental.properties.filter((p) => p.landlordId === l.id).length,
+    units: rental.propertiesByLandlord.get(l.id)?.length ?? 0,
   })),
 )
-const tierName = (t) => (t === 'big' ? 'Big scale' : 'Small scale')
 const month = monthOf(new Date())
 const kpis = computed(() => [
   { label: 'Paying', value: rows.value.filter((r) => r.sub.active && !r.sub.exempt).length, icon: Crown, tone: 'teal' },
@@ -126,8 +125,7 @@ watch(
   (s) =>
     Object.assign(form, {
       smallMonthly: s.prices.small.monthly, smallYearly: s.prices.small.yearly,
-      bigMonthly: s.prices.big.monthly, bigYearly: s.prices.big.yearly,
-      smallMaxUnits: s.smallMaxUnits,
+      bigMonthly: s.prices.big.monthly, bigYearly: s.prices.big.yearly,      smallMaxUnits: s.smallMaxUnits,
       mtnPhone: s.raw.mtn_phone ?? '', mtnName: s.raw.mtn_name ?? '', airtelPhone: s.raw.airtel_phone ?? '', airtelName: s.raw.airtel_name ?? '',
     }),
   { immediate: true },
@@ -255,10 +253,11 @@ const recent = computed(() => billing.payments.filter((p) => p.status !== 'pendi
             <div class="sm:col-span-3 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
               <p class="text-xs font-semibold tracking-wide text-slate-500 uppercase sm:col-span-2">Small scale</p>
               <div><label class="label" for="bs-sm">Monthly (UGX)</label><input id="bs-sm" v-model="form.smallMonthly" class="input tabular-nums" inputmode="numeric" /></div>
-              <div><label class="label" for="bs-sy">Yearly (UGX)</label><input id="bs-sy" v-model="form.smallYearly" class="input tabular-nums" inputmode="numeric" /></div>
+              <div><label class="label" for="bs-sy">Yearly (12 months − {{ YEARLY_DISCOUNT }}%)</label><input id="bs-sy" :value="formatUGX(yearlyFromMonthly(form.smallMonthly))" class="input tabular-nums bg-slate-100" readonly tabindex="-1" /></div>
               <p class="text-xs font-semibold tracking-wide text-slate-500 uppercase sm:col-span-2">Big scale</p>
               <div><label class="label" for="bs-bm">Monthly (UGX)</label><input id="bs-bm" v-model="form.bigMonthly" class="input tabular-nums" inputmode="numeric" /></div>
-              <div><label class="label" for="bs-by">Yearly (UGX)</label><input id="bs-by" v-model="form.bigYearly" class="input tabular-nums" inputmode="numeric" /></div>
+              <div><label class="label" for="bs-by">Yearly (12 months − {{ YEARLY_DISCOUNT }}%)</label><input id="bs-by" :value="formatUGX(yearlyFromMonthly(form.bigMonthly))" class="input tabular-nums bg-slate-100" readonly tabindex="-1" /></div>
+              <p class="text-xs text-slate-500 sm:col-span-2">You only type the monthly price. The yearly price is worked out for you: 12 months with a {{ YEARLY_DISCOUNT }}% discount. A month is 30 days, a year 360 days.</p>
             </div>
             <div class="sm:col-span-3"><label class="label" for="bs-u">Small scale covers up to (houses + rooms)</label><input id="bs-u" v-model="form.smallMaxUnits" class="input tabular-nums" inputmode="numeric" /></div>
             <div class="sm:col-span-3 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
@@ -308,7 +307,7 @@ const recent = computed(() => billing.payments.filter((p) => p.status !== 'pendi
       <form v-if="granting" class="space-y-4" @submit.prevent="doGrant">
         <p class="text-sm text-slate-600">{{ granting.name || granting.email }} · covered until {{ formatDate(granting.sub.until) }}.</p>
         <div class="flex flex-wrap gap-2">
-          <button v-for="d in [7, 30, 90, 365]" :key="d" type="button" class="rounded-full px-3 py-1.5 text-xs font-semibold" :class="Number(grant.days) === d ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600'" @click="grant.days = d">{{ d }} days</button>
+          <button v-for="d in [7, 30, 90, 360]" :key="d" type="button" class="rounded-full px-3 py-1.5 text-xs font-semibold" :class="Number(grant.days) === d ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600'" @click="grant.days = d">{{ d }} days</button>
         </div>
         <div><label class="label" for="gd">Days</label><input id="gd" v-model="grant.days" class="input" inputmode="numeric" /></div>
         <div><label class="label" for="gn">Note (shown to the landlord)</label><input id="gn" v-model="grant.note" class="input" placeholder="e.g. Paid in cash at the office" maxlength="200" /></div>

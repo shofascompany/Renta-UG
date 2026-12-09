@@ -1,6 +1,7 @@
-// Installing the Renta app from the browser (ANDROID ONLY), and moving the person into it.
-//   • Android Chrome / Edge / Samsung Internet say when the app can be installed (beforeinstallprompt) and when
-//     it was (appinstalled). Every other system (iPhone, Windows, Mac…) simply uses the website.
+// Installing the Renta app from the browser (ANDROID and WINDOWS), and moving the person into it.
+//   • Chrome / Edge / Samsung Internet on Android, and Chrome / Edge on Windows, say when the app can be installed
+//     (beforeinstallprompt) and when it was (appinstalled). Other systems (iPhone, Mac…) simply use the website.
+//   • Opening a link straight in the installed app (openInAppUrl) is Android only.
 //   • The browser always asks the person to confirm the install: a page cannot skip that question, and it does
 //     not tell the page how many bytes are downloaded, only when it starts and when it is done.
 // Started once from main.js, so the event is caught however early it fires.
@@ -31,6 +32,23 @@ const write = (key, value) => {
 export const isAndroid = () => {
   try {
     return /Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android'
+  } catch {
+    return false
+  }
+}
+
+// An Android PHONE (not a tablet): the welcome screens offer the app only there
+export const isAndroidPhone = () => {
+  try {
+    return isAndroid() && (navigator.userAgentData?.mobile ?? /Mobile/i.test(navigator.userAgent))
+  } catch {
+    return false
+  }
+}
+
+export const isWindows = () => {
+  try {
+    return /Windows NT/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Windows'
   } catch {
     return false
   }
@@ -85,9 +103,13 @@ export async function promptInstall() {
   if (!deferred) return 'unavailable'
   const ev = deferred
   deferred = null
-  await ev.prompt()
-  const { outcome } = await ev.userChoice
-  return outcome
+  try {
+    await ev.prompt()
+    const { outcome } = await ev.userChoice
+    return outcome
+  } catch {
+    return 'unavailable' // the question was already used
+  }
 }
 
 // Waits a few seconds for the browser to say the app can be installed (it fires shortly after the page loads)

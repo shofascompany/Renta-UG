@@ -8,7 +8,10 @@ export const LIGHT_ONLY_PATHS = [
   '/', '/login', '/signup', '/verify-email', '/forgot-password', '/reset-password', '/admin2026',
   '/privacy', '/terms', '/delete-account',
 ]
-const lightOnly = (path) => LIGHT_ONLY_PATHS.includes((path || '/').replace(/\/+$/, '') || '/')
+const lightOnly = (path) => {
+  const p = (path || '/').replace(/\/+$/, '') || '/'
+  return LIGHT_ONLY_PATHS.includes(p) || p === '/r' || p.startsWith('/r/') // a room's QR code welcome page
+}
 
 let currentPath = typeof window !== 'undefined' ? window.location.pathname : '/'
 

@@ -1,12 +1,9 @@
-// Netlify Function: sign up with an emailed 6-character code. Same as POST /api/signup/* in server/index.js.
-//   POST /api/signup/start   { name, email, password } → emails a code (valid 20 minutes)
-//   POST /api/signup/verify  { email, code }           → creates the account, returns a one-time sign-in token
-//   POST /api/signup/resend  { email }                 → a new code
-// Needs (Netlify → Environment variables, scope: Functions): SUPABASE_SERVICE_ROLE_KEY, and email sending:
-//   SMTP_USER + SMTP_PASS (Gmail app password)  or  RESEND_API_KEY + MAIL_FROM
+// Netlify Function: sign up. Same as POST /api/signup/create in server/index.js.
+//   POST /api/signup/create  { email, password } → creates the account at once (no emailed code); the app then signs in
+// Needs (Netlify → Environment variables, scope: Functions): SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js'
 import { HttpError } from '../../server/admin.js'
-import * as verifyEmail from '../../server/verify.js'
+import { create } from '../../server/signup.js'
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -23,7 +20,8 @@ function urlFromKey(key) {
 export default async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
   const step = new URL(req.url).pathname.split('/').filter(Boolean).at(-1)
-  if (!['start', 'verify', 'resend'].includes(step)) return json({ error: 'Not found' }, 404)
+  // Older versions of the app asked for an emailed code: there is none any more
+  if (step !== 'create') return json({ error: 'Sign-up has changed. Reload the page and try again.' }, 410)
 
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || (key && urlFromKey(key))
@@ -32,7 +30,7 @@ export default async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}))
-    return json(await verifyEmail[step](db, body))
+    return json(await create(db, body))
   } catch (e) {
     if (!(e instanceof HttpError)) console.error(e)
     return json({ error: e.message || 'Server error' }, e.status || 500)

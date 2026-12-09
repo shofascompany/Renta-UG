@@ -147,7 +147,7 @@ const shownAccounts = computed(() => {
 // The permanent landlord account (and nothing else) can never be deleted
 const isProtected = (a) => a.subscription_exempt === true || String(a.email ?? '').toLowerCase() === 'ngumisiriza@gmail.com'
 const renting = (a) => a.role === 'tenant' && rental.tenants.some((t) => t.userId === a.id && t.propertyId)
-const ownsCount = (a) => rental.properties.filter((x) => x.landlordId === a.id).length
+const ownsCount = (a) => rental.propertiesByLandlord.get(a.id)?.length ?? 0
 const shownEmail = (e) => (String(e ?? '').endsWith('@phone-signin.example.com') ? 'Signs in with phone' : e)
 async function deleteAccount() {
   delBusy.value = true

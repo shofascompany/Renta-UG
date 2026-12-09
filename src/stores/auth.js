@@ -3,6 +3,8 @@ import { supabase, must } from '@/lib/supabase'
 import { api } from '@/lib/api'
 import { refreshPushSubscription, disablePushForThisDevice } from '@/lib/push'
 import { deviceName } from '@/lib/device'
+import { markSignedIn } from '@/lib/onboarding'
+import { setPendingLink, pendingLink, clearPendingLink } from '@/lib/googleSignIn'
 
 // "New sign-in on <device> at <time>" (+ rent status for tenants). Never blocks signing in.
 async function notifySignIn() {
@@ -101,6 +103,47 @@ export const useAuthStore = defineStore('auth', {
       }
       const data = must(result)
       await this.finishSignIn(data.session, portal)
+      await this.finishGoogleLink()
+    },
+
+    // Continue with Google: the server checks Google's token (server/googleAuth.js). Known Google account or a new
+    // one → a one-time token for a normal Supabase session. An email that already has an account → 'link_required':
+    // they log in with its password first, then Google is linked (finishGoogleLink).
+    async googleSignIn(credential) {
+      const res = await api('/api/auth/google/sign-in', { credential })
+      if (res.status === 'link_required') {
+        setPendingLink(res.email, res.ticket)
+        return res
+      }
+      const data = must(await supabase.auth.verifyOtp({ token_hash: res.tokenHash, type: 'email' }))
+      await this.finishSignIn(data.session)
+      return res
+    },
+    // After a password login: link the Google account the person just chose, if it is for this same email.
+    // A failure never stops the login (Settings → Account can link it later).
+    async finishGoogleLink() {
+      const p = pendingLink(this.session?.user?.email)
+      if (!p) return false
+      try {
+        await api('/api/auth/google/link', { ticket: p.ticket })
+        return true
+      } catch {
+        return false
+      } finally {
+        clearPendingLink()
+      }
+    },
+    // Settings → Account: link Google (a fresh Google sign-in for the same email) or unlink it
+    async linkGoogle(credential) {
+      return api('/api/auth/google/link', { credential })
+    },
+    async unlinkGoogle() {
+      await api('/api/auth/google/unlink', {})
+    },
+    // { password: boolean, google: { email, linkedAt } | null }, or null if the database update hasn't been run
+    async signInMethods() {
+      const { data, error } = await supabase.rpc('my_sign_in_methods')
+      return error ? null : data
     },
 
     // Shared by email and phone sign-in: load the profile, then apply the same checks.
@@ -119,42 +162,15 @@ export const useAuthStore = defineStore('auth', {
         await this.signOut()
         throw new Error('This account has been suspended. Please contact Renta UG.')
       }
+      markSignedIn(this.profile) // first sign-in on this device: welcome screens + tour
       await notifySignIn()
     },
 
-    // Sign-up step 1: the server emails a 6-character code (valid 20 minutes). The account is only
-    // created once the right code is entered (verifySignUp).
-    // The phone number is kept in this tab (never sent with the code request) and saved on the profile
-    // once the email is verified.
-    async startSignUp({ name, email, password, phone }) {
-      const res = await api('/api/signup/start', { name, email, password })
-      try {
-        if (phone) sessionStorage.setItem('renta.signup-phone', phone)
-        else sessionStorage.removeItem('renta.signup-phone')
-      } catch {
-        /* storage blocked: they can add the number in Settings */
-      }
-      return res
-    },
-
-    // A fresh code for the sign-up that is waiting
-    async resendSignUpCode(email) {
-      return api('/api/signup/resend', { email })
-    },
-
-    // Sign-up step 2: right code → account created and signed in straight away.
-    async verifySignUp(email, code) {
-      const { tokenHash } = await api('/api/signup/verify', { email, code })
-      const data = must(await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' }))
-      this.profile = null
-      await this.setSession(data.session)
-      try {
-        const phone = sessionStorage.getItem('renta.signup-phone')
-        sessionStorage.removeItem('renta.signup-phone')
-        if (phone && this.profile) await this.updateProfile({ name: this.profile.full_name || '', phone })
-      } catch {
-        /* the number can be added later in Settings */
-      }
+    // New account: email + password. No emailed code: the server creates it at once (server/signup.js), then we sign
+    // in, which also marks the welcome screens and tour as due (finishSignIn → markSignedIn).
+    async signUp(email, password) {
+      await api('/api/signup/create', { email, password })
+      await this.signIn(email, password)
     },
     // First sign-in (no password yet) by email. Landlords need no code.
     async firstLoginSignIn(email, setupCode = undefined) {
@@ -162,6 +178,7 @@ export const useAuthStore = defineStore('auth', {
       const data = must(await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' }))
       this.profile = null
       await this.setSession(data.session)
+      markSignedIn(this.profile)
       await notifySignIn()
     },
 
@@ -172,6 +189,7 @@ export const useAuthStore = defineStore('auth', {
         await supabase.auth.setSession({ access_token: res.accessToken, refresh_token: res.refreshToken }),
       )
       await this.finishSignIn(data.session)
+      await this.finishGoogleLink()
     },
 
     // First sign-in by phone number (no password yet). Landlords: phone only; tenants: + their setup code.
@@ -180,6 +198,7 @@ export const useAuthStore = defineStore('auth', {
       const data = must(await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' }))
       this.profile = null
       await this.setSession(data.session)
+      markSignedIn(this.profile)
       await notifySignIn()
     },
 
@@ -238,6 +257,13 @@ export const useAuthStore = defineStore('auth', {
       this.profile = { ...this.profile, ...changes }
     },
 
+    // The way a tenant prefers to pay: 'mobile_money' | 'bank' | 'cash' (database/68). The Pay page opens on it.
+    async setPreferredPayment(method) {
+      const { error } = await supabase.rpc('set_preferred_payment', { p_method: method })
+      if (error) throw new Error(/set_preferred_payment|schema cache/.test(error.message) ? 'The database needs an update: run database/update_existing.sql in Supabase.' : error.message)
+      this.profile = { ...this.profile, preferred_payment: method }
+    },
+
     // Settings → Change password: confirm the current password first, then set the new one.
     async changePassword(current, next) {
       const check = await supabase.auth.signInWithPassword({ email: this.session.user.email, password: current })
@@ -274,6 +300,7 @@ export const useAuthStore = defineStore('auth', {
     },
 
     async signOut() {
+      clearPendingLink()
       await disablePushForThisDevice()
       await supabase.auth.signOut()
       this.session = null
@@ -281,3 +308,6 @@ export const useAuthStore = defineStore('auth', {
     },
   },
 })
+
+// Dev only: reload the page when this file changes (hot reload would keep the old store, and initPromise above)
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())

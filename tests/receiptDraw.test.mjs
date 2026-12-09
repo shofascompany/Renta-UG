@@ -15,17 +15,23 @@ const { drawReceipt, rentalTime, receiptNumber } = await import('../src/lib/rece
 
 const base = {
   id: 'abc123def456', amount: 500000, method: 'Cash', paidOn: '2026-11-03T09:30:00Z', confirmedOn: '2026-11-03', confirmedBy: 'Landlord', months: ['November 2026'],
-  tenantName: 'Sarah Nakato', tenantPhone: '+256772123456', property: 'Room 3 · Kira Rentals', landlordName: 'John Mukasa', details: 'Ref 4455',
+  tenantName: 'Sarah Nakato', tenantPhone: '+256772123456', property: 'Room 3 · Kira Rentals', landlordName: 'John Mukasa',
 }
 
 test('the receipt keeps its original layout: 1600 wide, same facts', () => {
   const c = drawReceipt(base)
   assert.equal(c.width, 1600)
   assert.equal(c.height, 900)
-  for (const label of ['Received from', 'Tenant phone', 'Property', 'Paid to (landlord)', 'Rent for', 'Payment method', 'Date paid', 'Confirmed on', 'Confirmed by', 'Details']) {
+  for (const label of ['Received from', 'Tenant phone', 'Property', 'Paid to (landlord)', 'Rent for', 'Payment method', 'Date paid', 'Confirmed on', 'Confirmed by']) {
     assert.ok(c.texts.includes(label), `missing ${label}`)
   }
   assert.ok(c.texts.includes(`Receipt No. ${receiptNumber(base.id)}`))
+})
+
+test('the receipt has no "Details" part', () => {
+  const c = drawReceipt({ ...base, details: 'Ref 4455' })
+  assert.ok(!c.texts.includes('Details'))
+  assert.ok(!c.texts.includes('Ref 4455'))
 })
 
 test('without rental-time information "Rent for" is the rent month, as before', () => {

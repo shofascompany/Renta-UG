@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { payRoute } from '@/lib/payRoute'
 import {
@@ -13,6 +13,7 @@ import { rentDaysLeft } from '@/lib/now'
 import PushPrompt from '@/components/PushPrompt.vue'
 import AppLink from '@/components/AppLink.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import RotatingText from '@/components/RotatingText.vue'
 
 // Only what a tenant needs at a glance: what they owe, their lease, their home.
 // Everything else has its own page (My home, Payments, Notifications via the bell).
@@ -158,9 +159,6 @@ const sentences = computed(() => {
   if (debtDays.value) list.unshift(`You have ${debtDays.value} debt day${debtDays.value === 1 ? '' : 's'}. Pay now so they stop growing.`)
   return list
 })
-const sentenceIndex = ref(0)
-const sentenceTimer = setInterval(() => (sentenceIndex.value = (sentenceIndex.value + 1) % sentences.value.length), 4500)
-onBeforeUnmount(() => clearInterval(sentenceTimer))
 
 const greeting = (() => {
   const h = new Date().getHours()
@@ -224,7 +222,7 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
         </div>
 
         <!-- Amount paid → Balance due -->
-        <div class="mt-6 grid grid-cols-2 overflow-hidden rounded-2xl bg-white/10 ring-1 ring-white/15 backdrop-blur-sm">
+        <div class="mt-6 grid grid-cols-2 overflow-hidden rounded-2xl bg-white/[0.13] ring-1 ring-white/15">
           <div class="p-4 sm:p-5">
             <p class="text-xs font-medium tracking-wide text-white/70 uppercase">Amount paid</p>
             <p class="mt-1.5 text-xl font-semibold tracking-tight tabular-nums sm:text-3xl">{{ formatUGX(totalPaid) }}</p>
@@ -265,9 +263,11 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
 
     <!-- Animated sentences: words only -->
     <div class="sentence-box mt-4 overflow-hidden px-2" aria-live="polite">
-      <Transition name="sentence" mode="out-in">
-        <p :key="sentenceIndex" class="text-center text-[0.8125rem] leading-snug text-slate-500">{{ sentences[sentenceIndex % sentences.length] }}</p>
-      </Transition>
+      <RotatingText v-slot="{ item, index }" :items="sentences" :every="4500">
+        <Transition name="sentence" mode="out-in">
+          <p :key="index" class="text-center text-[0.8125rem] leading-snug text-slate-500">{{ item }}</p>
+        </Transition>
+      </RotatingText>
     </div>
     </div>
 
@@ -551,9 +551,9 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
         <AppLink v-if="whatsapp" :phone="whatsapp" class="contact-btn">
           <MessageCircle class="size-5 text-emerald-600" /><span>WhatsApp</span>
         </AppLink>
-        <a :href="`mailto:${owner.email}`" class="contact-btn">
+        <AppLink app="gmail" :email="owner.email" subject="Rent · Renta UG" class="contact-btn">
           <Mail class="size-5 text-sky-600" /><span>Email</span>
-        </a>
+        </AppLink>
       </div>
     </section>
     </div>
@@ -592,9 +592,8 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
   padding: 0.3rem 0.75rem;
   font-size: 0.75rem;
   font-weight: 500;
-  background: rgb(var(--glass) / 0.15);
+  background: rgb(var(--glass) / 0.18);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
-  backdrop-filter: blur(6px);
 }
 .hero-btn {
   display: inline-flex;

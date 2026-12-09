@@ -23,8 +23,10 @@ export function searcher(query) {
   return (...fields) => {
     const list = fields.flat(Infinity).filter((f) => f !== null && f !== undefined && f !== '')
     const text = fold(list.join(' '))
-    const names = fold(list.filter((f) => !PHONE.test(String(f).trim())).join(' ')) // a "2" is never looked for inside a phone number
-    if (words.every((w) => (typeof w === 'string' ? text.includes(w) : w.test(names)))) return true
+    // a "2" is never looked for inside a phone number (worked out only when a short number is searched)
+    let names = null
+    const nameText = () => (names ??= fold(list.filter((f) => !PHONE.test(String(f).trim())).join(' ')))
+    if (words.every((w) => (typeof w === 'string' ? text.includes(w) : w.test(nameText())))) return true
     if (!tries.length) return false
     return list.some((f) => PHONE.test(String(f).trim()) && digitsOf(f).length >= 7 && tries.some((d) => phoneDigits(f).includes(d)))
   }
@@ -32,8 +34,10 @@ export function searcher(query) {
 
 // Sorting that always makes sense: numbers as numbers, "Room 2" before "Room 10", and empty values last
 // whichever way the list is sorted. dir: 1 = smallest first, -1 = biggest first
+// One shared collator (localeCompare with options builds a new one on every comparison, which made sorting slow)
+const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
 export function compare(a, b, dir = 1) {
   const none = (v) => v === null || v === undefined || v === ''
   if (none(a) || none(b)) return Number(none(a)) - Number(none(b))
-  return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })) * dir
+  return (typeof a === 'number' && typeof b === 'number' ? a - b : collate(String(a), String(b))) * dir
 }
