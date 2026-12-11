@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Bell, Bug, CalendarClock, Clock, Crown, DoorOpen, Megaphone, ShieldAlert, Sparkles, UserPlus, Wallet, Wrench, X } from '@lucide/vue'
+import { Bell, Bug, CalendarClock, Clock, Crown, DoorOpen, FileDown, Megaphone, ShieldAlert, Sparkles, UserPlus, Wallet, Wrench, X, Zap } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRentalStore } from '@/stores/rental'
 import { playChime, unlockSound } from '@/lib/sound'
@@ -101,6 +101,7 @@ const KINDS = {
   payment: [Wallet, 'emerald'], cash: [Wallet, 'amber'], status: [Clock, 'sky'], reminder: [CalendarClock, 'amber'], rent_due: [CalendarClock, 'red'],
   general: [Megaphone, 'brand'], admin: [Megaphone, 'brand'], maintenance: [Wrench, 'amber'], security: [ShieldAlert, 'red'], error: [Bug, 'red'],
   welcome: [Sparkles, 'brand'], tenant: [UserPlus, 'brand'], move_out: [DoorOpen, 'amber'], subscription: [Crown, 'amber'],
+  report: [FileDown, 'brand'], utility: [Zap, 'sky'],
 }
 const look = computed(() => KINDS[current.value?.type] ?? [Bell, 'brand'])
 const held = ref(false) // finger on it: the timer waits

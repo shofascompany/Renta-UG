@@ -19,14 +19,19 @@ export const receiptNumber = (id) => {
   const hex = String(id).replace(/[^0-9a-f]/gi, '').slice(0, 12) || '0'
   return String(parseInt(hex, 16) % 100_000_000).padStart(8, '0')
 }
-// File name: the tenant's name and the receipt number, e.g. "John Kamera Receipt No. 30591874.png"
-export const receiptFileName = (r) => {
-  const name = String(r.tenantName ?? '')
+// Text safe in a file name, each word starting with a capital
+const fileWords = (s) =>
+  String(s ?? '')
     .replace(/[\\/:*?"<>|]+/g, ' ') // characters files can't have
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\b\p{L}/gu, (c) => c.toUpperCase())
-  return `${name || 'Renta'} Receipt No. ${receiptNumber(r.id)}.png`
+// File name: the tenant's name and the receipt number, e.g. "John Kamera Receipt No. 30591874.png".
+// A utility payment adds the utility: "John Kamera Water Receipt No. 30591874.png"
+export const receiptFileName = (r) => {
+  const name = fileWords(r.tenantName)
+  const utility = r.kind === 'utility' ? fileWords(r.utility) : ''
+  return `${[name || 'Renta', utility].filter(Boolean).join(' ')} Receipt No. ${receiptNumber(r.id)}.png`
 }
 
 // Whole months are shown as months only ("1 month", "2 months"); less than a month is shown in days ("12 days").
@@ -39,13 +44,26 @@ export function rentalTime(days) {
   return [months && `${months} month${months === 1 ? '' : 's'}`, rest && `${rest} day${rest === 1 ? '' : 's'}`].filter(Boolean).join(' ')
 }
 
-// The "Rent for" line: when the payment was made, how long it lasts, when it ends.
+// "1 Jan – 30 Jan 2027", or "31 Dec 2026 – 30 Jan 2027" across two years
+export function dayRange(from, to) {
+  if (!from || !to) return '—'
+  if (from === to) return shortDay(from)
+  const sameYear = String(from).slice(0, 4) === String(to).slice(0, 4)
+  const a = new Date(`${String(from).slice(0, 10)}T12:00:00`).toLocaleDateString('en-GB', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+  return `${a} – ${shortDay(to)}`
+}
+
+// The "Rent period" line: the first and last day the payment pays for, and how long that is. A top-up made while
+// days were still left starts the day after the time before it ends (window.start), whatever day it was paid on.
 // Without that information (older payments) it stays the rent month, as before.
-function rentFor(r) {
+function rentPeriod(r) {
   const w = r.window
-  if (w?.days && w.to) return `Paid ${shortDay(r.paidOn)} · ${rentalTime(w.days)} · ends ${shortDay(w.to)}`
+  if (w?.days && w.to) return `${dayRange(w.start ?? w.from, w.to)} · ${rentalTime(w.days)}`
   return r.months?.length ? r.months.join(', ') : '—'
 }
+// Paid late: the days the tenant stayed without paying (this payment covers them first)
+const daysWord = (n) => `${n} day${n === 1 ? '' : 's'}`
+const lateText = (late) => `${daysWord(late.days)}${late.from && late.to ? ` · ${dayRange(late.from, late.to)}` : ''}`
 
 // Shorten text with "…" so it never runs past `max` pixels
 function fit(ctx, text, max) {
@@ -54,16 +72,35 @@ function fit(ctx, text, max) {
   while (t.length > 1 && ctx.measureText(`${t}…`).width > max) t = t.slice(0, -1)
   return `${t}…`
 }
+// Text too wide for one line goes on two, broken after a comma (else a space); the second line is shortened if need be
+function twoLines(ctx, text, max) {
+  const t = String(text ?? '—')
+  if (ctx.measureText(t).width <= max) return [t]
+  const cut = (sep, end) => {
+    const parts = t.split(sep)
+    let first = parts[0]
+    let i = 1
+    while (i < parts.length && ctx.measureText(`${first}${sep}${parts[i]}${end}`).width <= max) first += sep + parts[i++]
+    return i < parts.length && ctx.measureText(`${first}${end}`).width <= max ? [`${first}${end}`, parts.slice(i).join(sep)] : null
+  }
+  const [a, b] = cut(', ', ',') ?? cut(' ', '') ?? [t, '']
+  return b ? [fit(ctx, a, max), fit(ctx, b, max)] : [fit(ctx, a, max)]
+}
 
 /**
  * r = { id, amount, method, paidOn, confirmedOn, confirmedBy, months[],
- *       tenantName, tenantPhone, property, landlordName, debtDays?,
- *       window?: { from, to, days },
+ *       tenantName, tenantPhone, property, landlordName,
+ *       window?: { from, to, days, start? },     the rental time it pays for (start: its first day, as written)
+ *       late?: { days, from, to },               paid after the rental time had ended: the days without paying
  *       instalments?: { period, rent, paid, balance, days, current, rows: [{ id, n, at, method, amount, days, totalAfter }] } }
  * With instalments (a month paid in turns) the receipt grows a table listing every payment.
+ * A utility payment (database/79): kind 'utility', utility (its name) and months (the days it pays for), forLabel
+ * (the label above them, "For" when not given). Same size and look, its own title, and "Utility" / "For" in place of
+ * the rent period. Its method may be left out (cash): then there is no "Payment method" line.
  */
 export function drawReceipt(r) {
-  const inst = r.instalments?.rows?.length ? r.instalments : null
+  const utility = r.kind === 'utility'
+  const inst = !utility && r.instalments?.rows?.length ? r.instalments : null
   const ROW = 50
   const extra = inst ? 150 + inst.rows.length * ROW + 70 : 0
   const c = document.createElement('canvas')
@@ -82,7 +119,7 @@ export function drawReceipt(r) {
   ctx.fillText('Renta UG', L, 120)
   ctx.fillStyle = MUTED
   ctx.font = `600 24px ${FONT}`
-  ctx.fillText('RENT PAYMENT RECEIPT', L, 160)
+  ctx.fillText(utility ? 'UTILITY PAYMENT RECEIPT' : 'RENT PAYMENT RECEIPT', L, 160)
 
   ctx.textAlign = 'right'
   ctx.fillStyle = INK
@@ -110,42 +147,47 @@ export function drawReceipt(r) {
   ctx.textAlign = 'right'
   ctx.font = `700 26px ${FONT}`
   ctx.fillText(inst && inst.balance > 0 ? 'PART PAYMENT · CONFIRMED' : 'PAID · CONFIRMED', R, 300)
-  // Debt days this payment paid for first (rental time that had already run out), when there were any
-  if (r.debtDays > 0) {
+  // Paid late: the days the tenant stayed without paying, which this payment covered first
+  const late = !utility && r.late?.days > 0 ? r.late : null
+  if (late) {
     ctx.fillStyle = '#b45309'
     ctx.font = `600 22px ${FONT}`
-    ctx.fillText(`Includes ${r.debtDays} debt day${r.debtDays === 1 ? '' : 's'} paid first`, R, 338)
+    ctx.fillText(`Paid late · includes ${daysWord(late.days)} without paying`, R, 338)
     ctx.fillStyle = INK
   }
   ctx.textAlign = 'left'
 
-  // Details: two columns of label / value
+  // Details: two columns of label / value. A utility payment shows how it was paid only when there is one to show
+  // (mobile money or bank: no method = no line), and the days it covers last, on up to two lines.
   const rows = [
     [
       ['Received from', r.tenantName],
       ['Tenant phone', r.tenantPhone],
       ['Property', r.property],
       ['Paid to (landlord)', r.landlordName],
-      ['Rent for', rentFor(r)],
+      utility ? ['Utility', r.utility] : ['Rent period', rentPeriod(r)],
     ],
     [
-      ['Payment method', r.method],
+      ...(!utility || r.method ? [['Payment method', r.method]] : []),
       ['Date paid', day(r.paidOn)],
       ['Confirmed on', day(r.confirmedOn)],
       ['Confirmed by', r.confirmedBy],
+      ...(utility ? [[r.forLabel || 'For', r.months?.length ? r.months.join(', ') : '—', null, true]] : []),
+      ...(late ? [['Paid late: days without paying', lateText(late), '#b45309']] : []),
     ],
   ]
   const colW = (R - L - 60) / 2
   rows.forEach((col, ci) => {
     const x = L + ci * (colW + 60)
-    col.forEach(([label, value], ri) => {
+    col.forEach(([label, value, tone, wrap], ri) => {
       const y = 400 + ri * 78
       ctx.fillStyle = MUTED
       ctx.font = `400 20px ${FONT}`
       ctx.fillText(label, x, y)
-      ctx.fillStyle = INK
+      ctx.fillStyle = tone ?? INK
       ctx.font = `600 26px ${FONT}`
-      ctx.fillText(fit(ctx, value || '—', colW), x, y + 34)
+      const lines = wrap ? twoLines(ctx, value || '—', colW) : [fit(ctx, value || '—', colW)]
+      lines.forEach((t, li) => ctx.fillText(t, x, y + 34 + li * 32))
     })
   })
 

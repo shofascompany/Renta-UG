@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Phone, Send, Clock, ShieldCheck, BadgeCheck, X, MessageCircle } from '@lucide/vue'
+import { ArrowLeft, Phone, PhoneCall, Send, Clock, ShieldCheck, BadgeCheck, X, MessageCircle } from '@lucide/vue'
 import { useTenant } from '@/composables/useTenant'
 import { formatUGX, formatDate } from '@/utils/format'
 import { coverage, debtSplit, isoDay } from '@/utils/rentCycle'
@@ -18,8 +18,9 @@ import PaymentCoverage from '@/components/PaymentCoverage.vue'
 // cannot see the money: the tenant pays from their phone and submits it, and the landlord checks it against their own
 // MTN / Airtel messages before approving (nothing is credited until then).
 //   1. /tenant/pay             number, name registered to it, network, amount + where the money goes → "Pay USh … with MTN",
-//                              which dials the whole payment (landlord's number and amount filled in) up to the PIN
-//   2. ?step=send              instructions + dial button; coming back from the network's menu opens step 3
+//                              which only opens the instructions (nothing is dialled yet)
+//   2. ?step=send              instructions + the Dial button: it opens the phone app with the network's code typed in
+//                              (the tenant presses call). Coming back from the network's menu opens step 3
 //   3. ?step=confirm           full-page "Submit this payment?" → SUBMIT, or "Not yet" back to the instructions
 //   4. Submitted: waiting for the landlord to check their messages and approve
 // The PIN is typed only in the network's own menu. Renta UG cannot see the PIN or whether the money left.
@@ -132,14 +133,14 @@ const go = (s) => router.push({ query: { ...route.query, step: s } })
 // The Send Money menu (MTN *165*1#, Airtel *185*1#). The tenant types the landlord's number and the amount there
 // themselves (shown on this page), then comes back and submits.
 const dial = computed(() => sendCodeOf(account.value))
+// Android opens the code in the phone app; an iPhone does not let a web page do that (the code is typed by hand there)
 const ussd = canOpenUssd()
 const steps = computed(() =>
   account.value ? [...sendSteps(account.value, { amount: amount.value, payee: `${account.value.accountName.toUpperCase()}'s` }).slice(0, -1), 'Come back to this app: the payment opens for you to submit.'] : [],
 )
-// The pay button: the details are checked, the Send Money menu is dialled, and the page moves on to submitting it
-const dialNow = () => dial.value && ussd && ((dialed.value = true), (window.location.href = dialHref(dial.value)))
-// After dialling, the tenant leaves for the network's menu. When they come back to this page, the submit step opens
-// by itself. (A web page cannot see the network's menu, so it cannot know whether the money really left.)
+// After tapping Dial, the tenant leaves for the phone app and the network's menu. When they come back to this page,
+// the submit step opens by itself. (A web page cannot see the network's menu, so it cannot know whether the money
+// really left.)
 const dialed = ref(false)
 function backFromDial() {
   if (document.visibilityState !== 'visible' || !dialed.value || step.value !== 'send') return
@@ -162,8 +163,8 @@ function confirmAndPay() {
   started.value = true
   // Bank: first the receipt photo goes to the landlord on WhatsApp, then the submit page opens
   if (!mobile.value) return pickReceipt()
+  // Mobile money: only to the instructions. Dialling is the Dial button there.
   go('send')
-  dialNow()
 }
 
 // ── Bank: send the payment receipt photo to the landlord on WhatsApp ──
@@ -427,15 +428,21 @@ async function submit() {
         <li v-for="(s, i) in steps" :key="i" class="flex gap-3 text-sm leading-relaxed text-slate-700"><span class="step-no" :class="`step-${network}`">{{ i + 1 }}</span><span class="pt-0.5">{{ s }}</span></li>
       </ol>
 
-      <!-- Opens the network's Send Money menu; the tenant fills in the landlord's number and the amount there -->
-      <a :href="dialHref(dial)" @click="dialed = true" class="dial-btn mt-5 flex items-center gap-3 rounded-2xl p-3 pr-4" :style="{ background: net.gradient, color: net.ink }">
+      <!-- DIAL: opens the phone app with the network's Send Money code typed in (the tenant presses call there),
+           then they fill in the landlord's number and the amount in the menu -->
+      <a :href="dialHref(dial)" @click="dialed = true" class="dial-btn mt-5 flex items-center gap-3 rounded-2xl p-3 pr-3.5" :style="{ background: net.gradient, color: net.ink }" :aria-label="`Dial ${dial}: opens your phone app with the code`" data-dial>
         <span class="dial-ico flex size-11 shrink-0 items-center justify-center rounded-xl"><Phone class="size-5" /></span>
         <span class="min-w-0 flex-1">
-          <span class="block text-[11px] font-semibold tracking-[0.14em] uppercase opacity-80">Tap to dial</span>
+          <span class="block text-[11px] font-semibold tracking-[0.14em] uppercase opacity-80">{{ net.short }} · opens your phone app</span>
           <span class="block font-mono text-xl font-extrabold tracking-wide">{{ dial }}</span>
         </span>
-        <span class="text-xs font-bold opacity-80">{{ net.short }}</span>
+        <span class="dial-pill flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-extrabold"><PhoneCall class="size-4" /> Dial</span>
       </a>
+      <p v-if="ussd" class="mt-2.5 text-center text-xs text-slate-500">Your phone app opens with {{ dial }} typed in. Press call to start.</p>
+      <p v-else class="mt-2.5 flex items-center justify-center gap-2 text-center text-xs text-slate-500">
+        If your phone app does not open, dial {{ dial }} yourself.
+        <button type="button" class="amt-chip" @click="copyText(dial)">Copy code</button>
+      </p>
 
     </section>
 
@@ -507,6 +514,7 @@ html.dark .debt-paid { color: #6ee7b7; background: #000000; box-shadow: inset 0 
 .dial-btn:hover { filter: brightness(1.05); }
 .dial-btn:active { transform: scale(0.98); }
 .dial-ico { background: rgb(255 255 255 / 0.28); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); }
+.dial-pill { flex-shrink: 0; background: rgb(255 255 255 / 0.32); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.45), 0 4px 10px -6px rgb(0 0 0 / 0.4); }
 .cancel-btn { color: #b91c1c; background: var(--color-white); border: 1px solid #fecaca; transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease; }
 .cancel-btn:hover { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; }
 html.dark .cancel-btn:hover { color: #fca5a5; background: #000000; border-color: rgb(248 113 113 / 0.5); }

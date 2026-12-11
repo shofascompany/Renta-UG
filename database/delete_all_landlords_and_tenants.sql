@@ -45,6 +45,7 @@ begin
 
   -- 2. Clear everything they entered (children first; tables that don't exist are skipped)
   foreach t in array array[
+    'utility_payments', 'utilities',
     'notifications', 'payment_receipts', 'cash_payments', 'momo_attempts', 'move_out_requests',
     'payments', 'tenants', 'properties', 'rentals', 'email_verifications'
   ] loop

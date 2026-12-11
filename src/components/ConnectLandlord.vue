@@ -109,7 +109,7 @@ function forgetPending() {
       </button>
     </form>
 
-    <p class="mt-6 text-center text-xs text-slate-400">Signed in as {{ auth.user?.email }}</p>
+    <p v-if="auth.user?.email" class="mt-6 text-center text-xs text-slate-400">Signed in as {{ auth.user.email }}</p>
     <RoomScanner v-model="scanOpen" @code="onScanned" />
   </div>
 </template>

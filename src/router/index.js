@@ -78,7 +78,15 @@ const routes = [
       { path: 'pay', name: 'tenant-pay', component: () => import('@/views/tenant/PayView.vue'), meta: { focus: true } },
       { path: 'leave', name: 'tenant-leave', component: () => import('@/views/tenant/LeaveView.vue'), meta: { focus: true } },
       { path: 'notifications', name: 'tenant-notifications', component: () => import('@/views/tenant/NotificationsView.vue') },
+      // Utilities their landlord charges (database/79): the list and their payments (?tab=payments), one utility as a
+      // full page, and paying it (as rent)
+      { path: 'utilities', name: 'tenant-utilities', component: () => import('@/views/tenant/UtilitiesView.vue') },
+      { path: 'utilities/payment/:id', name: 'tenant-utility-payment', component: () => import('@/views/UtilityPaymentView.vue'), props: true, meta: { focus: true } },
+      { path: 'utilities/:id', name: 'tenant-utility', component: () => import('@/views/tenant/UtilityDetailView.vue'), props: true, meta: { focus: true } },
+      { path: 'utilities/:id/pay', name: 'tenant-utility-pay', component: () => import('@/views/tenant/UtilityPayView.vue'), props: true, meta: { focus: true } },
       ...settingsRoutes('tenant'),
+      // Settings → Tenancy agreement: the signed agreement their landlord uploaded
+      { path: 'settings/agreement', name: 'tenant-settings-agreement', component: () => import('@/views/settings/AgreementView.vue') },
     ],
   },
 
@@ -102,6 +110,14 @@ const routes = [
       { path: 'payments', name: 'landlord-payments', component: () => import('@/views/landlord/PaymentsView.vue') },
       // One rent month and the payments towards it, as a full page (receipt, WhatsApp, Reverse payment)
       { path: 'payments/:id', name: 'landlord-payment', component: () => import('@/views/landlord/PaymentDetailView.vue'), props: true, meta: { focus: true } },
+      // Utilities tenants pay on top of rent (database/79): ?tab=record | records, one payment as a full page
+      // (?reject=1 opens on "why"), and one utility's own page. Add a utility (?name=Water starts with that name)
+      // and change one, as a full page
+      { path: 'utilities', name: 'landlord-utilities', component: () => import('@/views/landlord/UtilitiesView.vue') },
+      { path: 'utilities/new', name: 'landlord-utility-new', component: () => import('@/views/landlord/UtilityFormView.vue'), meta: { focus: true } },
+      { path: 'utilities/payment/:id', name: 'landlord-utility-payment', component: () => import('@/views/UtilityPaymentView.vue'), props: true, meta: { focus: true } },
+      { path: 'utilities/:id/edit', name: 'landlord-utility-edit', component: () => import('@/views/landlord/UtilityFormView.vue'), props: true, meta: { focus: true } },
+      { path: 'utilities/:id', name: 'landlord-utility', component: () => import('@/views/landlord/UtilityDetailView.vue'), props: true },
       { path: 'notifications', name: 'landlord-notifications', component: () => import('@/views/landlord/NotificationsView.vue') },
       { path: 'inbox', name: 'landlord-inbox', component: () => import('@/views/InboxView.vue') },
       { path: 'move-outs', name: 'landlord-move-outs', component: () => import('@/views/MoveOutsView.vue') },
@@ -129,6 +145,11 @@ const routes = [
       { path: '/admin2026/transactions', name: 'super-transactions', component: () => import('@/views/super/TransactionsView.vue') },
       { path: '/admin2026/reports', name: 'super-reports', component: () => import('@/views/super/ReportsView.vue') },
       { path: '/admin2026/subscriptions', name: 'super-subscriptions', component: () => import('@/views/super/SubscriptionsView.vue') },
+      // Utilities: every landlord → their utilities → one utility in full (database/79)
+      { path: '/admin2026/utilities', name: 'super-utilities', component: () => import('@/views/super/UtilitiesView.vue') },
+      { path: '/admin2026/utilities/payment/:id', name: 'super-utility-payment', component: () => import('@/views/UtilityPaymentView.vue'), props: true, meta: { focus: true } },
+      { path: '/admin2026/utilities/:landlordId', name: 'super-landlord-utilities', component: () => import('@/views/super/LandlordUtilitiesView.vue'), props: true },
+      { path: '/admin2026/utilities/:landlordId/:id', name: 'super-utility', component: () => import('@/views/super/UtilityView.vue'), props: true },
       { path: '/admin2026/broadcast', name: 'super-broadcast', component: () => import('@/views/super/BroadcastView.vue') },
       { path: '/admin2026/activity', name: 'super-activity', component: () => import('@/views/super/ActivityView.vue') },
       { path: '/admin2026/archives', name: 'super-archives', component: () => import('@/views/super/ArchivesView.vue') },

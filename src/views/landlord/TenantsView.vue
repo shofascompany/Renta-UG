@@ -8,7 +8,9 @@ import DropMenu from '@/components/admin/DropMenu.vue'
 import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { compare, searcher } from '@/lib/search'
-import { downloadCSV, timeLeft } from '@/composables/useRentAnalytics'
+import { timeLeft } from '@/composables/useRentAnalytics'
+import { downloadPDF, landlordOf } from '@/lib/pdfReport'
+import { useAuthStore } from '@/stores/auth'
 import { formatUGX, formatDate } from '@/utils/format'
 import { rentDaysLeft } from '@/lib/now'
 import AdminHeader from '@/components/admin/AdminHeader.vue'
@@ -89,20 +91,42 @@ const statusStyle = { paid: 'bg-emerald-50 text-emerald-700', part: 'bg-amber-50
 const statusText = { paid: 'Paid', part: 'Part paid', unpaid: 'Not paid' }
 const initials = (name) => name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
 
-function exportCSV() {
-  downloadCSV(`renta-tenants-${new Date().toLocaleDateString('en-CA')}.csv`, [
-    { label: 'Name', value: (t) => t.name },
-    { label: 'Phone', value: (t) => t.phone ?? '' },
-    { label: 'Email', value: (t) => t.email ?? '' },
-    { label: 'House', value: (t) => t.house },
-    { label: 'Monthly rent (UGX)', value: (t) => t.rent },
-    { label: 'Balance (UGX)', value: (t) => t.balance },
-    { label: 'Paid?', value: (t) => statusText[t.status] },
-    { label: 'Payment details', value: (t) => t.pay?.detail ?? '' },
-    { label: 'Moved in', value: (t) => t.leaseStart ?? '' },
-    { label: 'Rental time ends', value: (t) => t.leaseEnd ?? '' },
-    { label: 'Account', value: (t) => ({ app: 'Uses the app', managed: 'No smartphone (managed)', none: 'Not connected' })[t.account] },
-  ], rows.value)
+// The list as shown (filter, search and order), as a PDF
+const auth = useAuthStore()
+const pdfBusy = ref(false)
+const pdfError = ref('')
+async function exportPDF() {
+  if (pdfBusy.value) return
+  pdfBusy.value = true
+  pdfError.value = ''
+  const list = rows.value
+  const sum = (f) => list.reduce((s, t) => s + (Number(f(t)) || 0), 0).toLocaleString('en-US')
+  try {
+    await downloadPDF(`renta-tenants-${new Date().toLocaleDateString('en-CA')}.pdf`, {
+      title: 'Tenants',
+      subtitle: `${filterLabel.value}${query.value.trim() ? ` · search "${query.value.trim()}"` : ''} · ${list.length} tenant${list.length === 1 ? '' : 's'}`,
+      landlord: landlordOf(auth),
+      columns: [
+        { label: 'Name', value: (t) => t.name },
+        { label: 'Phone', value: (t) => t.phone ?? '' },
+        { label: 'Email', value: (t) => t.email ?? '' },
+        { label: 'House', value: (t) => t.house },
+        { label: 'Monthly rent (UGX)', value: (t) => t.rent },
+        { label: 'Balance (UGX)', value: (t) => t.balance },
+        { label: 'Paid?', value: (t) => statusText[t.status] },
+        { label: 'Payment details', value: (t) => t.pay?.detail ?? '' },
+        { label: 'Moved in', value: (t) => (t.leaseStart ? formatDate(t.leaseStart) : '') },
+        { label: 'Rental time ends', value: (t) => (t.leaseEnd ? formatDate(t.leaseEnd) : '') },
+        { label: 'Account', value: (t) => ({ app: 'Uses the app', managed: 'No smartphone (managed)', none: 'Not connected' })[t.account] },
+      ],
+      rows: list,
+      totals: ['Total', '', '', '', sum((t) => t.rent), sum((t) => t.balance), '', '', '', '', ''],
+    })
+  } catch (e) {
+    pdfError.value = `Could not make the PDF: ${e.message}`
+  } finally {
+    pdfBusy.value = false
+  }
 }
 
 const adding = ref(false)
@@ -170,11 +194,11 @@ function onSaved(t) {
       <DropMenu label="More options" width="w-60" trigger-class="tool-btn tool-icon">
         <template #trigger><EllipsisVertical class="size-[1.15rem]" /></template>
         <template #default="{ close }">
-          <button type="button" class="menu-item" :disabled="!rows.length" @click="exportCSV(); close()">
+          <button type="button" class="menu-item" :disabled="!rows.length || pdfBusy" @click="exportPDF(); close()">
             <span class="menu-ico bg-emerald-50 text-emerald-700"><FileDown class="size-4" /></span>
             <span class="flex-1 text-left">
               Download list
-              <span class="menu-sub">Excel / CSV file</span>
+              <span class="menu-sub">PDF file</span>
             </span>
           </button>
           <RouterLink to="/landlord/records" class="menu-item" @click="close()">
@@ -187,6 +211,8 @@ function onSaved(t) {
         </template>
       </DropMenu>
     </div>
+
+    <p v-if="pdfError" class="form-error mt-3" role="alert">{{ pdfError }}</p>
 
     <!-- Active filter chip -->
     <div v-if="filter !== 'all'" class="mt-3 flex">

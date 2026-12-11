@@ -5,6 +5,13 @@ import { refreshPushSubscription, disablePushForThisDevice } from '@/lib/push'
 import { deviceName } from '@/lib/device'
 import { markSignedIn } from '@/lib/onboarding'
 import { setPendingLink, pendingLink, clearPendingLink } from '@/lib/googleSignIn'
+import { samePhone } from '@/lib/phone'
+import { isPlaceholderEmail } from '@/lib/placeholderEmail'
+
+// The email the person registered (typed in, or from Google). The profile is read fresh from the database on every
+// start, so it comes first: a session kept on a phone can still carry the stand-in address a tenant had before they
+// added their own. The stand-in itself is never shown: '' when there is no real email.
+const realEmail = (s) => [s.profile?.email, s.session?.user?.email].find((e) => e && !isPlaceholderEmail(e)) ?? ''
 
 // "New sign-in on <device> at <time>" (+ rent status for tenants). Never blocks signing in.
 async function notifySignIn() {
@@ -41,8 +48,8 @@ export const useAuthStore = defineStore('auth', {
     user: (s) =>
       s.session && {
         id: s.session.user.id,
-        email: s.session.user.email,
-        name: s.profile?.full_name || s.session.user.email,
+        email: realEmail(s),
+        name: s.profile?.full_name || realEmail(s) || 'Your account',
         role: s.profile?.role ?? 'tenant',
       },
   },
@@ -243,16 +250,48 @@ export const useAuthStore = defineStore('auth', {
       this.profile = { ...this.profile, must_change_password: false }
     },
 
+    // Tenant's first sign-in, step 1 with "Continue with Google": the server checks Google's token and gives back the
+    // Google email (nothing is saved yet). Its ticket links Google once the account is finished.
+    async googleCapture(credential) {
+      const res = await api('/api/auth/google/capture', { credential })
+      setPendingLink(res.email, res.ticket)
+      return res
+    },
+
     // Tenant's first sign-in after app access: add their email and choose a password.
+    // Returns { googleLinked }: the email came from Google and Google is now linked (they can log in with it too).
     async completeTenantAccount({ email, password }) {
       const res = await api('/api/auth/complete-tenant', { email, password })
       await supabase.auth.refreshSession() // the session now carries the new email
       this.profile = { ...this.profile, email: res.email, must_change_password: false }
+      // Only for the email Google gave (a different one typed afterwards links nothing). A failure never stops
+      // finishing: Settings → Account can link Google later.
+      const p = pendingLink(res.email)
+      clearPendingLink()
+      if (!p) return { googleLinked: false }
+      try {
+        await api('/api/auth/google/link', { ticket: p.ticket })
+        return { googleLinked: true }
+      } catch {
+        return { googleLinked: false }
+      }
     },
 
     // Settings → Account: users may change only their own name and phone (enforced by the database).
     async updateProfile({ name, phone }) {
       const changes = { full_name: name.trim(), phone: phone.trim() || null }
+      must(await supabase.from('profiles').update(changes).eq('id', this.session.user.id))
+      this.profile = { ...this.profile, ...changes }
+    },
+    // Welcome screens: an account made with Google adds its phone number (only the phone changes). A number that
+    // another Renta account already uses is refused, so signing in by phone always finds one account.
+    async setPhone(phone) {
+      const changes = { phone: String(phone ?? '').trim() }
+      if (!changes.phone) throw new Error('Enter your phone number.')
+      const status = await this.phoneStatus(changes.phone)
+      if (!['not_found', 'unknown'].includes(status) && !samePhone(changes.phone, this.profile?.phone)) {
+        throw new Error('This phone number is already used by another Renta account. Enter a different number.')
+      }
       must(await supabase.from('profiles').update(changes).eq('id', this.session.user.id))
       this.profile = { ...this.profile, ...changes }
     },
@@ -266,7 +305,7 @@ export const useAuthStore = defineStore('auth', {
 
     // Settings → Change password: confirm the current password first, then set the new one.
     async changePassword(current, next) {
-      const check = await supabase.auth.signInWithPassword({ email: this.session.user.email, password: current })
+      const check = await supabase.auth.signInWithPassword({ email: realEmail(this) || this.session.user.email, password: current })
       if (check.error) {
         throw new Error(/invalid login/i.test(check.error.message) ? 'Your current password is not correct.' : check.error.message)
       }

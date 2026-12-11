@@ -5,6 +5,8 @@ import { useAuthStore } from './auth'
 import { useBillingStore } from './billing'
 import { rentCycle, isoDay } from '@/utils/rentCycle'
 import { payState } from '@/utils/payState'
+import { paymentKey } from '@/utils/paymentGroups'
+import { utilityApplies } from '@/utils/utilityMonths'
 import { timeNow } from '@/lib/now'
 import { SITE } from '@/lib/site'
 
@@ -24,9 +26,9 @@ export const titleCase = (s) => (s ?? '').trim().replace(/(^|[\s\-'(])([a-zà-ÿ
 const today = () => new Date().toLocaleDateString('en-CA') // YYYY-MM-DD, local time
 const NEEDS_DB_UPDATE = 'This needs a database update: run database/update_existing.sql in Supabase.'
 
-// Files people upload (database/65): what is allowed, checked here and again by the storage bucket itself
-const AGREEMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+// Files people upload (database/65, 77): what is allowed, checked here and again by the storage bucket itself
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const AGREEMENT_TYPES = PHOTO_TYPES // a photo of the signed agreement (older PDFs still open)
 function checkFile(file, types, maxMb, what) {
   if (!file) throw new Error('Choose a file first.')
   if (!types.includes(file.type)) throw new Error(`Choose ${what}.`)
@@ -144,8 +146,6 @@ const map = {
     tenantId: r.tenant_id,
     filePath: r.file_path,
     fileName: r.file_name,
-    startsOn: r.starts_on ?? null,
-    endsOn: r.ends_on ?? null,
     createdAt: r.created_at,
   }),
   payments: (r) => ({
@@ -208,6 +208,49 @@ const map = {
     note: r.note,
     receivedAt: r.received_at,
     createdAt: r.created_at ?? null, // the receipts of one payment are saved in the same moment (utils/paymentGroups.js)
+    // When its receipt was downloaded (database/77). null = not yet: the landlord's Payments list shows a one-time
+    // download button, the tenant's dashboard a card. undefined = the database update has not been run (nothing shows).
+    landlordSavedAt: r.landlord_saved_at,
+    tenantSavedAt: r.tenant_saved_at,
+  }),
+  // Utilities a landlord charges each month on top of rent: water, electricity, garbage collection… (database/79)
+  utilities: (r) => ({
+    id: r.id,
+    landlordId: r.landlord_id,
+    name: r.name,
+    amount: Number(r.amount), // each month
+    methods: r.methods ?? ['mobile_money', 'cash'], // the ways tenants may pay: mobile_money | bank | cash
+    rentalIds: r.rental_ids ?? [], // who pays: these rentals' rooms and these houses (both empty = every tenant)
+    propertyIds: r.property_ids ?? [],
+    note: r.note ?? null,
+    active: r.active !== false, // paused = nobody is asked to pay it
+    startsOn: r.starts_on, // months are owed from this month
+    createdAt: r.created_at,
+    updatedAt: r.updated_at ?? r.created_at,
+  }),
+  // A payment of one utility, for one or more whole months (periods: 'YYYY-MM')
+  utility_payments: (r) => ({
+    id: r.id,
+    utilityId: r.utility_id,
+    landlordId: r.landlord_id,
+    tenantId: r.tenant_id,
+    utilityName: r.utility_name, // as it was named when paid
+    amount: Number(r.amount),
+    periods: (r.periods ?? []).slice().sort(),
+    method: r.method, // mobile_money | bank | cash
+    network: r.network ?? null,
+    payerPhone: r.payer_phone ?? null,
+    note: r.note ?? null,
+    paidOn: r.paid_on,
+    status: r.status, // pending | confirmed | rejected | cancelled
+    submittedRole: r.submitted_role, // tenant | landlord
+    reviewedRole: r.reviewed_role ?? null,
+    reviewedAt: r.reviewed_at ?? null,
+    rejectReason: r.reject_reason ?? null,
+    // When its receipt was downloaded (as payment_receipts): null = not yet, so the one-time button shows
+    landlordSavedAt: r.landlord_saved_at,
+    tenantSavedAt: r.tenant_saved_at,
+    createdAt: r.created_at,
   }),
   // Inbox for landlords and the main admin
   staff_notifications: (r) => ({
@@ -224,7 +267,7 @@ const map = {
 const TABLES = Object.keys(map)
 const BANK_SLOTS = ['bank', 'bank2'] // a landlord's first and second bank account (database/69)
 const NEWEST = { notifications: 5000, staff_notifications: 2000 } // messages: the newest are enough. Everything else: every row
-const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers', payment_issues: 'payment problems', tenant_agreements: 'tenancy agreements' }
+const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers', payment_issues: 'payment problems', tenant_agreements: 'tenancy agreements', utilities: 'utilities', utility_payments: 'utility payments' }
 const byNewest = (field) => (a, b) => new Date(b[field]) - new Date(a[field])
 // created_at of the newest row, exactly as the database wrote it (it keeps microseconds; a Date would drop them)
 const newestAt = (rows) => rows.reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '')
@@ -289,6 +332,8 @@ export const useRentalStore = defineStore('rental', {
     move_out_requests: [],
     payment_issues: [],
     tenant_agreements: [],
+    utilities: [],
+    utility_payments: [],
     landlords: [], // main admin only
     audit: [], // main admin only: activity log
     owner: null, // tenant: their landlord's contact details
@@ -454,6 +499,45 @@ export const useRentalStore = defineStore('rental', {
     // Tenant: their latest request to leave
     myMoveOut: (s) => (userId) => s.move_out_requests.filter((r) => r.userId === userId).sort(byNewest('createdAt'))[0] ?? null,
     pendingCash: (s) => s.cash_payments.filter((c) => c.status === 'pending').sort(byNewest('createdAt')),
+
+    // ── Utilities (database/79) ──
+    utilityIndex: (s) => indexBy(s.utilities, 'id'),
+    utilityPaymentIndex: (s) => indexBy(s.utility_payments, 'id'),
+    utilityPaymentsByUtility: (s) => groupBy(s.utility_payments, 'utilityId'),
+    utilityPaymentsByTenant: (s) => groupBy(s.utility_payments, 'tenantId'),
+    utilitiesByLandlord: (s) => groupBy(s.utilities, 'landlordId'),
+    utilityById() {
+      const m = this.utilityIndex
+      return (id) => m.get(id)
+    },
+    // A landlord's utilities (tenant: the ones they pay): on first, then A–Z
+    utilitiesOf() {
+      const m = this.utilitiesByLandlord
+      return (landlordId) =>
+        (landlordId ? (m.get(landlordId) ?? NONE) : this.utilities)
+          .slice()
+          .sort((a, b) => Number(b.active) - Number(a.active) || naturalCompare(a.name, b.name))
+    },
+    // Payments of a utility, newest first (only one tenant's when tenantId is given)
+    utilityPaymentsFor() {
+      const m = this.utilityPaymentsByUtility
+      return (utilityId, tenantId = null) =>
+        newestFirst((m.get(utilityId) ?? NONE).filter((p) => !tenantId || p.tenantId === tenantId), 'createdAt')
+    },
+    // The tenants renting now who pay a utility, by house name
+    payersOf() {
+      const props = this.propertyIndex
+      const byLandlord = this.tenantsByLandlord
+      const place = this.placeName
+      return (u) =>
+        u
+          ? (byLandlord.get(u.landlordId) ?? NONE)
+              .filter((t) => t.propertyId && utilityApplies(u, props.get(t.propertyId)))
+              .sort((a, b) => naturalCompare(place(a.propertyId), place(b.propertyId)))
+          : []
+    },
+    // Tenant payments of utilities the landlord has not checked yet, newest first
+    pendingUtilityPayments: (s) => newestFirst(s.utility_payments.filter((p) => p.status === 'pending'), 'createdAt'),
     // Day of a tenant's latest payment received ('YYYY-MM-DD')
     lastPaidOn() {
       const m = this.lastReceiptAt
@@ -518,7 +602,7 @@ export const useRentalStore = defineStore('rental', {
       if (!this.loaded && !auth.isSuperadmin && this.hydrate(auth.user?.id)) this.loaded = true
       try {
         // Newer, optional tables (receipts, inbox) must never stop the app from loading
-        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements'])
+        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'utilities', 'utility_payments'])
         const missing = []
         const loadTable = (t) =>
           OPTIONAL.has(t)
@@ -745,7 +829,7 @@ export const useRentalStore = defineStore('rental', {
     subscribe() {
       if (channel) return
       channel = supabase.channel('renta-live')
-      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements']) {
+      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'utilities', 'utility_payments']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => {
           this.queueReload(table)
           if (table === 'payments') this.queueReload('payment_receipts') // receipts change with payments
@@ -1131,6 +1215,23 @@ export const useRentalStore = defineStore('rental', {
       return data
     },
 
+    // The receipt of a payment was downloaded (database/77): the landlord's one-time button in the Payments list,
+    // or the tenant's dashboard card, goes away. Marks the whole payment (every receipt saved with it), on this
+    // side only. Shown here at once; the database is told after. Never stops a download: errors are only logged.
+    async markReceiptSaved(receiptId) {
+      const auth = useAuthStore()
+      const field = auth.isLandlord ? 'landlordSavedAt' : auth.isTenant ? 'tenantSavedAt' : null // main admin: nothing
+      const r = receiptId && field ? this.receiptIndex.get(receiptId) : null
+      if (!r) return
+      const key = paymentKey(r)
+      const now = new Date().toISOString()
+      if (this.payment_receipts.some((x) => paymentKey(x) === key && x[field] === null)) {
+        this.payment_receipts = this.payment_receipts.map((x) => (paymentKey(x) === key && x[field] === null ? { ...x, [field]: now } : x))
+      }
+      const { error } = await supabase.rpc('mark_receipt_saved', { p_receipt_id: receiptId })
+      if (error && !/mark_receipt_saved|schema cache/.test(error.message)) console.warn('Receipt download not saved:', error.message)
+    },
+
     // Landlord: change a tenant's own details (name, email, phone)
     async updateTenantDetails(id, { name, email, phone }) {
       const row = must(
@@ -1264,8 +1365,10 @@ export const useRentalStore = defineStore('rental', {
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600)
       return error ? null : data.signedUrl
     },
-    async uploadAgreement({ tenantId, file, startsOn, endsOn }) {
-      checkFile(file, AGREEMENT_TYPES, 10, 'a PDF or a photo (JPG, PNG)')
+    // A photo of the signed agreement (from the phone or the camera, database/77). It runs for the tenant's stay:
+    // no dates are typed. Only this landlord and this tenant can open it (database/65).
+    async uploadAgreement({ tenantId, file }) {
+      checkFile(file, AGREEMENT_TYPES, 10, 'a photo (JPG, PNG or WebP)')
       const auth = useAuthStore()
       const path = `${auth.user.id}/${tenantId}/${Date.now()}-${safeName(file.name)}`
       const up = await supabase.storage.from('agreements').upload(path, file, { contentType: file.type, upsert: false })
@@ -1274,18 +1377,11 @@ export const useRentalStore = defineStore('rental', {
         tenant_id: tenantId,
         file_path: path,
         file_name: file.name.slice(0, 120),
-        starts_on: startsOn || null,
-        ends_on: endsOn || null,
       })
       if (error) {
         await supabase.storage.from('agreements').remove([path]).catch(() => {})
         throw new Error(/tenant_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
       }
-      await this.reload('tenant_agreements')
-    },
-    async updateAgreementDates(id, { startsOn, endsOn }) {
-      // New dates: the expiry reminders start again for the new end date
-      must(await supabase.from('tenant_agreements').update({ starts_on: startsOn || null, ends_on: endsOn || null, reminders_sent: [] }).eq('id', id))
       await this.reload('tenant_agreements')
     },
     async deleteAgreement(a) {
@@ -1355,6 +1451,77 @@ export const useRentalStore = defineStore('rental', {
     async rejectCash(id, reason) {
       must(await supabase.rpc('reject_cash_payment', { p_id: id, p_reason: reason || null }))
       await Promise.all(['cash_payments', 'notifications'].map((t) => this.reload(t).catch(() => {})))
+    },
+
+    // ── Utilities (database/79): every change goes through the database functions ──
+    // Calls one of them; an older database (79 not run yet) gets the "run the update" message
+    async utilityRpc(fn, args, tables) {
+      const { data, error } = await supabase.rpc(fn, args)
+      if (error) throw new Error(error.message.includes(fn) || /schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      await Promise.all(tables.map((t) => this.reload(t).catch(() => {})))
+      return data
+    },
+    // Landlord: add (id null) or change a utility → its id. Tenants it applies to are told.
+    saveUtility({ id = null, name, amount, methods, rentalIds = [], propertyIds = [], note = '', active = true }) {
+      return this.utilityRpc(
+        'save_utility',
+        {
+          p_id: id,
+          p_name: String(name ?? '').trim(),
+          p_amount: Math.round(Number(amount)),
+          p_methods: methods,
+          p_rental_ids: rentalIds,
+          p_property_ids: propertyIds,
+          p_note: note?.trim() || null,
+          p_active: active,
+        },
+        ['utilities'],
+      )
+    },
+    // Landlord: only a utility nobody has paid can go (one with payments is paused instead)
+    deleteUtility(id) {
+      return this.utilityRpc('delete_utility', { p_id: id }, ['utilities', 'utility_payments'])
+    },
+    // Tenant: pay `months` months of a utility (waits for the landlord). Landlord: record what a tenant paid
+    // (tenantId, amount), which counts at once. → { id, periods, amount, status }
+    submitUtilityPayment({ utilityId, months = 1, method, network = null, payerPhone = null, note = null, tenantId = null, amount = null }) {
+      return this.utilityRpc(
+        'submit_utility_payment',
+        {
+          p_utility_id: utilityId,
+          p_months: months,
+          p_method: method,
+          p_network: network,
+          p_payer_phone: payerPhone,
+          p_note: note?.trim() || null,
+          p_tenant_id: tenantId,
+          p_amount: amount == null || amount === '' ? null : Math.round(Number(amount)),
+        },
+        ['utility_payments', 'notifications', 'staff_notifications'],
+      )
+    },
+    confirmUtilityPayment(id) {
+      return this.utilityRpc('confirm_utility_payment', { p_id: id }, ['utility_payments', 'notifications'])
+    },
+    rejectUtilityPayment(id, reason) {
+      return this.utilityRpc('reject_utility_payment', { p_id: id, p_reason: reason?.trim() || null }, ['utility_payments', 'notifications'])
+    },
+    // Tenant: take back a payment the landlord has not checked yet
+    cancelUtilityPayment(id) {
+      return this.utilityRpc('cancel_utility_payment', { p_id: id }, ['utility_payments', 'notifications'])
+    },
+    // A utility receipt was downloaded: the one-time button goes (this side only). Never stops a download.
+    async markUtilityReceiptSaved(id) {
+      const auth = useAuthStore()
+      const field = auth.isLandlord ? 'landlordSavedAt' : auth.isTenant ? 'tenantSavedAt' : null
+      const p = id && field ? this.utilityPaymentIndex.get(id) : null
+      if (!p) return
+      if (p[field] === null) {
+        const now = new Date().toISOString()
+        this.utility_payments = this.utility_payments.map((x) => (x.id === id ? { ...x, [field]: now } : x))
+      }
+      const { error } = await supabase.rpc('mark_utility_receipt_saved', { p_id: id })
+      if (error && !/mark_utility_receipt_saved|schema cache/.test(error.message)) console.warn('Receipt download not saved:', error.message)
     },
 
     // ── Move-out requests ──

@@ -19,10 +19,11 @@ import EditPaymentModal from '@/components/EditPaymentModal.vue'
 import PhoneInput from '@/components/PhoneInput.vue'
 import AppInvite from '@/components/AppInvite.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AgreementsPanel from '@/components/AgreementsPanel.vue'
 
 // Full account page for a tenant without a smartphone: the landlord runs everything from here:
-// their details (all editable), rental time, every payment (editable, with receipts to download or send on
-// WhatsApp), and an invite link for when they get a smartphone.
+// their details (all editable), their signed tenancy agreement (a photo), rental time, every payment (editable, with
+// receipts to download or send on WhatsApp), and an invite link for when they get a smartphone.
 const props = defineProps({ id: String })
 const rental = useRentalStore()
 const router = useRouter()
@@ -251,6 +252,9 @@ async function giveAccess() {
           </form>
         </section>
       </div>
+
+      <!-- Their signed tenancy agreement: a photo taken with the camera or chosen from the phone -->
+      <AgreementsPanel :tenant-id="t.id" editable class="rise mt-6" style="--d: 100ms" />
 
       <!-- Recent months: when paid, how long, when it ends -->
       <h2 class="section-title mt-6">Recent months</h2>

@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { useRentalStore } from '@/stores/rental'
-import { channelOf } from '@/composables/useRentAnalytics'
+import { channelOf, CHANNELS, CHANNEL_COLOR } from '@/composables/useRentAnalytics'
 import { monthOf } from '@/utils/format'
 
 // Main admin: platform-wide figures, computed from everything the store has loaded.
@@ -47,13 +47,13 @@ export function usePlatformStats() {
   })
 
   const channels = computed(() => {
-    const out = { 'Mobile money': { label: 'Mobile money', value: 0, count: 0 }, Cash: { label: 'Cash', value: 0, count: 0 } }
+    const out = Object.fromEntries(CHANNELS.map((label) => [label, { label, value: 0, count: 0, color: CHANNEL_COLOR[label] }]))
     for (const r of rental.payment_receipts) {
       const c = out[channelOf(r.method)]
       c.value += r.amount
       c.count += 1
     }
-    const total = out['Mobile money'].value + out.Cash.value
+    const total = Object.values(out).reduce((s, c) => s + c.value, 0)
     return Object.values(out).map((c) => ({ ...c, share: total ? Math.round((c.value / total) * 100) : 0 }))
   })
 

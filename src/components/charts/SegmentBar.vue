@@ -5,16 +5,16 @@ import EmptyState from '@/components/EmptyState.vue'
 // One whole split into parts (e.g. how rent was paid). Tall segmented bar + a legend that doubles
 // as the table view (name, amount, share), so identity never relies on colour alone.
 const props = defineProps({
-  parts: { type: Array, required: true }, // [{ label, value }]
+  parts: { type: Array, required: true }, // [{ label, value, color? }] (a part's own colour keeps it the same on every page)
   format: { type: Function, default: (v) => String(v) },
 })
-const colors = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)']
+const colors = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)']
 const total = computed(() => props.parts.reduce((s, p) => s + p.value, 0))
 const rows = computed(() =>
-  props.parts.map((p, i) => ({ ...p, color: colors[i % colors.length], pct: total.value ? (p.value / total.value) * 100 : 0 })),
+  props.parts.map((p, i) => ({ ...p, color: p.color ?? colors[i % colors.length], pct: total.value ? (p.value / total.value) * 100 : 0 })),
 )
 // Label inside a block only when it's wide enough to fit; yellow takes near-black text
-const ink = (i) => (i === 3 ? '#0b0b0b' : '#ffffff')
+const ink = (r) => (r.color === 'var(--series-4)' ? '#0b0b0b' : '#ffffff')
 </script>
 
 <template>
@@ -26,10 +26,10 @@ const ink = (i) => (i === 3 ? '#0b0b0b' : '#ffffff')
       :aria-label="rows.map((r) => `${r.label} ${Math.round(r.pct)}%`).join(', ')"
     >
       <div
-        v-for="(r, i) in rows"
+        v-for="r in rows"
         :key="r.label"
         class="flex h-full items-center rounded px-2 text-[11px] font-semibold"
-        :style="{ width: `${r.pct}%`, background: r.color, color: ink(i) }"
+        :style="{ width: `${r.pct}%`, background: r.color, color: ink(r) }"
         :title="`${r.label}: ${format(r.value)} (${Math.round(r.pct)}%)`"
       >
         <span v-if="r.pct >= 14">{{ Math.round(r.pct) }}%</span>

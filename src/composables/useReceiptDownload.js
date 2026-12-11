@@ -2,10 +2,11 @@ import { ref } from 'vue'
 import { useRentalStore } from '@/stores/rental'
 import { useAuthStore } from '@/stores/auth'
 import { downloadReceipt, shareReceiptImage, canShareReceiptImage } from '@/lib/receiptImage'
-import { isoDay, addDays, daysFor, RENT_MONTH_DAYS } from '@/utils/rentCycle'
+import { isoDay, addDays, daysBetween, daysFor, RENT_MONTH_DAYS } from '@/utils/rentCycle'
 import { cashRecordOf } from '@/utils/paymentGroups'
 import { formatPeriod } from '@/utils/format'
 import { receiptMethod } from '@/lib/payMethods'
+import { utilityReceiptMethod, showsMethod, periodDates, monthCount } from '@/utils/utilityMonths'
 
 // Save a payment receipt as a landscape image (PNG), for landlords and tenants alike.
 //   saveRevenue(r)  one amount received ({ id, paymentId, tenantId, propertyId, period, amount, method, reference, note, at })
@@ -13,11 +14,16 @@ import { receiptMethod } from '@/lib/payMethods'
 //   savePayment(p)  a whole payment (utils/paymentGroups.js paymentOf): its total and every month it paid
 //   instalmentsFor(paymentId)  every payment made towards one rent month, in order, with the days each bought
 //   windowsFor(tenantId)       for each payment of a tenant: the rental time it bought (from, to, days), worked back
-//                              from the day their rent ends now
+//                              from the day their rent ends now. start = the first day it pays for, as written on the
+//                              receipt: the day after the time before it ended (the first payment: its own day)
+//   saveUtility(p) / shareUtility(p)  a confirmed utility payment (database/79): "UTILITY PAYMENT RECEIPT"
+//   utilityReceipt(p)          what goes on that receipt (drawReceipt({ id, ...it }) draws it, e.g. to show it on a page)
 //   shareRevenue(r) / shareCash(c)  the same PNG receipts, saved and then sent as an image (WhatsApp) through the share sheet
 //   canShare                   true on devices that can send the picture; the WhatsApp buttons only show then
 // When a month was paid in several turns, the receipt lists every instalment, the total, the balance and
 // the days covered.
+const nextDay = (d) => isoDay(addDays(new Date(`${d}T12:00:00`), 1))
+
 export function useReceiptDownload() {
   const rental = useRentalStore()
   const auth = useAuthStore()
@@ -26,7 +32,10 @@ export function useReceiptDownload() {
   const landlordName = (landlordId) =>
     auth.isLandlord
       ? auth.user?.name || 'Landlord'
-      : rental.owner?.full_name || rental.payAccountsOf(landlordId)[0]?.accountName || 'Your landlord'
+      : (auth.isSuperadmin && rental.landlords.find((l) => l.id === landlordId)?.name) ||
+        rental.owner?.full_name ||
+        rental.payAccountsOf(landlordId)[0]?.accountName ||
+        'Your landlord'
 
   const base = (tenantId, propertyId) => {
     const t = rental.tenantById(tenantId)
@@ -88,7 +97,10 @@ export function useReceiptDownload() {
     for (let i = list.length - 1; i >= 0; i--) {
       const days = daysOf(list[i])
       const from = isoDay(addDays(new Date(`${end}T12:00:00`), -days))
-      out.set(list[i].id, { from, to: end, days })
+      // A top-up runs on from the time before it: it starts the day after that time ended, and its 30 days end on
+      // the day the rent ends (the date the dashboard shows). The first payment starts on its own day.
+      const first = i === 0
+      out.set(list[i].id, { from, to: end, days, first, start: first ? from : nextDay(from) })
       end = from
     }
     return out
@@ -99,22 +111,44 @@ export function useReceiptDownload() {
     const map = windowsFor(tenantId)
     const parts = receiptIds.map((id) => map.get(id)).filter(Boolean)
     if (!parts.length) return null
+    const earliest = parts.slice().sort((a, b) => a.from.localeCompare(b.from))[0]
     return {
-      from: parts.map((p) => p.from).sort()[0],
+      from: earliest.from,
+      start: earliest.start,
+      first: earliest.first,
       to: parts.map((p) => p.to).sort().at(-1),
       days: parts.reduce((s, p) => s + p.days, 0),
     }
   }
 
-  async function save(id, data) {
-    if (saving.value) return
+  // Paid late: the rental time had already ended before this payment. The days in between are days the tenant
+  // stayed without paying; the payment covers them first, since its month runs on from the old end. The number
+  // saved when the payment was confirmed (database/68) is used when there is one, otherwise it is worked out from
+  // the dates. → { days, from, to } (from / to: the first and last of those days) or null
+  function lateOf(window, paidOn, saved = 0) {
+    if (!window || window.first) return null
+    const payDay = paidOn ? isoDay(String(paidOn).length === 10 ? `${paidOn}T12:00:00` : paidOn) : null
+    const worked = payDay && window.from < payDay ? daysBetween(window.from, payDay) : 0
+    const days = Math.min(window.days, saved > 0 ? saved : worked)
+    if (!(days > 0)) return null
+    return { days, from: window.start, to: isoDay(addDays(new Date(`${window.from}T12:00:00`), days)) }
+  }
+
+  // receiptId: one receipt of the payment, so the database remembers the receipt was downloaded (database/77)
+  async function save(id, data, receiptId = null) {
+    if (saving.value) return false
     saving.value = id
     try {
       await downloadReceipt({ id, ...data })
     } finally {
       saving.value = null
     }
+    await rental.markReceiptSaved(receiptId).catch(() => {})
+    return true
   }
+  // The receipt behind a confirmed cash / mobile money / bank record: saved in the moment it was confirmed
+  const receiptOfCash = (c) =>
+    c?.reviewedAt ? (rental.receiptsByTenant.get(c.tenantId) ?? []).find((r) => r.createdAt && Date.parse(r.createdAt) === Date.parse(c.reviewedAt))?.id ?? null : null
 
   // WhatsApp: only opens the share list with the picture. Nothing is downloaded, and nothing on the page says so.
   let sharing = false
@@ -136,21 +170,22 @@ export function useReceiptDownload() {
     const plan = r.paymentId ? instalmentsFor(r.paymentId) : null
     const saved = rental.receiptIndex.get(r.id)
     const cash = cashRecordOf({ tenantId: r.tenantId, createdAt: saved?.createdAt }, rental.cash_payments)
+    const window = windowOf(r.tenantId, [r.id])
     return {
       ...base(r.tenantId, r.propertyId),
-      debtDays: debtOf(cash),
+      late: lateOf(window, r.at, debtOf(cash)),
       amount: r.amount,
       method: /cash/i.test(r.method ?? '') ? 'Cash' : r.method || 'Mobile money',
       paidOn: r.at,
       confirmedOn: r.at,
       confirmedBy: 'Landlord',
       months: r.period ? [formatPeriod(r.period)] : [],
+      window,
       // Paid in turns (or not finished yet): list every instalment on the receipt
-      window: windowOf(r.tenantId, [r.id]),
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: r.id } : null,
     }
   }
-  const saveRevenue = (r) => save(r.id, revenueReceipt(r))
+  const saveRevenue = (r) => save(r.id, revenueReceipt(r), rental.receiptIndex.has(r.id) ? r.id : null)
   const shareRevenue = (r) => share(r.id, revenueReceipt(r))
 
   function cashReceipt(c) {
@@ -160,20 +195,21 @@ export function useReceiptDownload() {
     const paymentIds = [...new Set(parts.map((r) => r.paymentId))]
     const periods = paymentIds.map((id) => rental.paymentById(id)?.period).filter(Boolean)
     const plan = paymentIds.length === 1 ? instalmentsFor(paymentIds[0]) : null
+    const window = windowOf(c.tenantId, parts.map((x) => x.id))
     return {
       ...base(c.tenantId),
-      debtDays: debtOf(c),
+      late: lateOf(window, c.paidOn, debtOf(c)),
       amount: c.confirmedAmount ?? c.amount,
       method: receiptMethod(c),
       paidOn: c.paidOn,
       confirmedOn: c.reviewedAt ?? c.paidOn,
       confirmedBy: c.reviewedRole === 'superadmin' ? 'Renta UG' : 'Landlord',
       months: [...new Set(periods)].sort().map(formatPeriod),
-      window: windowOf(c.tenantId, parts.map((x) => x.id)),
+      window,
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: parts[0]?.id } : null,
     }
   }
-  const saveCash = (c) => save(c.id, cashReceipt(c))
+  const saveCash = (c) => save(c.id, cashReceipt(c), receiptOfCash(c))
   const shareCash = (c) => share(c.id, cashReceipt(c))
 
   // A whole payment (utils/paymentGroups.js): its total, every month it paid and the rental time it bought
@@ -183,22 +219,53 @@ export function useReceiptDownload() {
     const charge = first?.paymentId ? rental.paymentById(first.paymentId) : undefined
     const periods = p.receipts.map((r) => rental.paymentById(r.paymentId)?.period).filter(Boolean)
     const plan = p.receipts.length === 1 && first?.paymentId ? instalmentsFor(first.paymentId) : null
+    const window = windowOf(p.tenantId, p.receipts.map((r) => r.id))
     return {
       ...base(p.tenantId, charge?.propertyId),
-      debtDays: debtOf(cash),
+      late: lateOf(window, p.at, debtOf(cash)),
       amount: p.total,
       method: /cash/i.test(p.method ?? '') ? 'Cash' : p.method || 'Mobile money',
       paidOn: p.at,
       confirmedOn: cash?.reviewedAt ?? p.at,
       confirmedBy: cash?.reviewedRole === 'superadmin' ? 'Renta UG' : 'Landlord',
       months: [...new Set(periods)].sort().map(formatPeriod),
-      window: windowOf(p.tenantId, p.receipts.map((r) => r.id)),
+      window,
       instalments: plan && (plan.rows.length > 1 || plan.balance > 0) ? { ...plan, period: formatPeriod(plan.period), current: first.id } : null,
     }
   }
-  const savePayment = (p) => save(p.id, paymentReceipt(p))
+  const savePayment = (p) => save(p.id, paymentReceipt(p), p.receipts?.[0]?.id ?? null)
   const sharePayment = (p) => share(p.id, paymentReceipt(p))
 
+  // A confirmed utility payment (database/79): same receipt, with the utility and the days it pays for, in full
+  // ("1 December 2026 – 31 January 2027"). How it was paid shows only for mobile money and bank.
+  function utilityReceipt(p) {
+    const n = new Set(p.periods ?? []).size
+    return {
+      kind: 'utility',
+      ...base(p.tenantId),
+      utility: p.utilityName,
+      amount: p.amount,
+      method: showsMethod(p) ? utilityReceiptMethod(p) : null,
+      paidOn: p.paidOn,
+      confirmedOn: p.reviewedAt ?? p.createdAt,
+      confirmedBy: 'Landlord',
+      forLabel: n > 1 ? `For · ${monthCount(n)}` : 'For',
+      months: n ? [periodDates(p.periods)] : [],
+    }
+  }
+  async function saveUtility(p) {
+    if (saving.value) return false
+    saving.value = p.id
+    try {
+      await downloadReceipt({ id: p.id, ...utilityReceipt(p) })
+    } finally {
+      saving.value = null
+    }
+    await rental.markUtilityReceiptSaved(p.id).catch(() => {})
+    return true
+  }
+  const shareUtility = (p) => share(p.id, utilityReceipt(p))
+
   const canShare = canShareReceiptImage()
-  return { saving, saveRevenue, saveCash, savePayment, shareRevenue, shareCash, sharePayment, canShare, instalmentsFor, windowsFor }
+  return { saving, saveRevenue, saveCash, savePayment, shareRevenue, shareCash, sharePayment, saveUtility, shareUtility, utilityReceipt, canShare, instalmentsFor, windowsFor }
 }

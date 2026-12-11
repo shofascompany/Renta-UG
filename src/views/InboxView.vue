@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Inbox, Wallet, Banknote, Bug, Crown, DoorOpen, ShieldCheck, UserPlus, Megaphone, ChevronRight, Check, Copy, Trash2, EllipsisVertical, CheckCheck, X } from '@lucide/vue'
+import { Inbox, Wallet, Banknote, Bug, Crown, DoorOpen, ShieldCheck, UserPlus, Megaphone, ChevronRight, Check, Copy, Trash2, EllipsisVertical, CheckCheck, X, FileDown, Zap } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useAuthStore } from '@/stores/auth'
 import { timeAgo } from '@/utils/format'
@@ -52,7 +52,9 @@ const kinds = {
   tenant: { label: 'Tenant', icon: UserPlus, cls: 'disc-brand', tone: 'brand', go: 'See the tenant' },
   move_out: { label: 'Request to leave', icon: DoorOpen, cls: 'disc-amber', tone: 'amber', go: 'See the request' },
   subscription: { label: 'Subscription', icon: Crown, cls: 'disc-amber', tone: 'amber', go: 'Open subscription' },
+  report: { label: 'Records to download', icon: FileDown, cls: 'disc-brand', tone: 'brand', go: 'Open to download' }, // database/78
   error: { label: 'App error', icon: Bug, cls: 'disc-red', tone: 'red', go: 'Open' },
+  utility: { label: 'Utility payment', icon: Zap, cls: 'disc-amber', tone: 'amber', go: 'Open' }, // database/79: the payment's own page
 }
 const kind = (n) => kinds[n?.type] ?? { label: 'Message', icon: Megaphone, cls: 'disc-sky', tone: 'sky', go: 'Open' }
 const sender = (n) => (n?.title ?? '').replace(/^[\p{Extended_Pictographic}️\s]+/u, '') || 'Renta UG'

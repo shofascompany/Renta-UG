@@ -32,7 +32,15 @@ export function compactUGX(n) {
 
 const daysUntil = (d) => Math.ceil((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000)
 
-export const channelOf = (method) => (/cash/i.test(method ?? '') ? 'Cash' : 'Mobile money')
+// How money came in, from the method saved on each receipt ('MTN Mobile Money', 'Airtel Money', 'Bank transfer', 'Cash')
+export const channelOf = (method) => (/cash/i.test(method ?? '') ? 'Cash' : /bank/i.test(method ?? '') ? 'Bank' : 'Mobile money')
+export const CHANNELS = ['Mobile money', 'Bank', 'Cash']
+// Fixed colours (chart palette in main.css), the same on every page: mobile money blue, bank aqua, cash orange
+export const CHANNEL_COLOR = { 'Mobile money': 'var(--series-1)', Bank: 'var(--series-3)', Cash: 'var(--series-2)' }
+// "How tenants pay" (each network on its own): MTN yellow, Airtel blue, bank aqua, cash orange, anything else violet
+export const METHOD_COLOR = { 'MTN MoMo': 'var(--series-4)', 'Airtel Money': 'var(--series-1)', Bank: 'var(--series-3)', Cash: 'var(--series-2)', Other: 'var(--series-5)' }
+const methodOf = (m) =>
+  /mtn/i.test(m ?? '') ? 'MTN MoMo' : /airtel/i.test(m ?? '') ? 'Airtel Money' : /bank/i.test(m ?? '') ? 'Bank' : /cash/i.test(m ?? '') ? 'Cash' : 'Other'
 
 export function useRentAnalytics() {
   const rental = useRentalStore()
@@ -81,13 +89,12 @@ export function useRentAnalytics() {
     const rows = rental.payment_receipts.length
       ? rental.payment_receipts.map((r) => ({ method: r.method, amount: r.amount }))
       : rental.payments.filter((p) => p.amountPaid).map((p) => ({ method: p.method, amount: p.amountPaid }))
-    const bucket = (m) => (/mtn/i.test(m ?? '') ? 'MTN MoMo' : /airtel/i.test(m ?? '') ? 'Airtel Money' : /cash/i.test(m ?? '') ? 'Cash' : 'Other')
-    const totals = { 'MTN MoMo': 0, 'Airtel Money': 0, Cash: 0, Other: 0 }
-    for (const r of rows) totals[bucket(r.method)] += r.amount
+    const totals = { 'MTN MoMo': 0, 'Airtel Money': 0, Bank: 0, Cash: 0, Other: 0 }
+    for (const r of rows) totals[methodOf(r.method)] += r.amount
     const sum = Object.values(totals).reduce((a, b) => a + b, 0)
     return Object.entries(totals)
       .filter(([, v]) => v > 0)
-      .map(([label, value]) => ({ label, value, share: sum ? Math.round((value / sum) * 100) : 0 }))
+      .map(([label, value]) => ({ label, value, color: METHOD_COLOR[label], share: sum ? Math.round((value / sum) * 100) : 0 }))
   })
 
   // Unpaid rent by how late it is
@@ -163,21 +170,18 @@ export function useRentAnalytics() {
   })
   const totalRevenue = computed(() => revenue.value.reduce((s, r) => s + r.amount, 0))
 
-  // Cash vs mobile money: amount, number of payments, share of the money
+  // Mobile money vs bank vs cash: amount, number of payments, share of the money
   const channels = computed(() => {
-    const out = ['Mobile money', 'Cash'].map((label) => {
+    const out = CHANNELS.map((label) => {
       const rows = revenue.value.filter((r) => r.channel === label)
-      return { label, value: rows.reduce((s, r) => s + r.amount, 0), count: rows.length }
+      return { label, value: rows.reduce((s, r) => s + r.amount, 0), count: rows.length, color: CHANNEL_COLOR[label] }
     })
     const sum = out.reduce((s, c) => s + c.value, 0)
     return out.map((c) => ({ ...c, share: sum ? Math.round((c.value / sum) * 100) : 0 }))
   })
-  // Used most often = the most payments (not the most money)
-  const topChannel = computed(() => {
-    const [m, c] = channels.value
-    if (!m.count && !c.count) return null
-    return m.count >= c.count ? m : c
-  })
+  const channel = (label) => channels.value.find((c) => c.label === label)
+  // Used most often = the most payments (not the most money); a tie goes to the first (mobile money, bank, cash)
+  const topChannel = computed(() => channels.value.reduce((best, c) => (c.count > (best?.count ?? 0) ? c : best), null))
 
   // Time each current tenant has left in their room
   const tenancies = computed(() =>
@@ -194,11 +198,12 @@ export function useRentAnalytics() {
   return {
     months6, months12, thisMonth, lastMonth, collectedDelta, outstanding, overdueTotal, totalCollected,
     occupancy, potentialMonthly, occupiedMonthly, methods, aging, byHouse, topDebtors, totalOwed,
-    revenue, totalRevenue, channels, topChannel, tenancies,
+    revenue, totalRevenue, channels, channel, topChannel, tenancies,
   }
 }
 
-// Download rows as a CSV file (opens in Excel / Google Sheets)
+// Download rows as a CSV file (opens in Excel / Google Sheets). Main admin pages only: the landlord's pages
+// download PDFs (lib/pdfReport.js).
 export function downloadCSV(filename, columns, rows) {
   const esc = (v) => {
     const s = v == null ? '' : String(v)

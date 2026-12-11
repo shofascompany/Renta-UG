@@ -125,6 +125,14 @@ const landlordTopics = computed(() => [
         a: ['Add them as managed by you. You record their payments and they still get their rent recorded. If they get a smartphone later, give them app access from their room: they sign in with their phone number and create a password.'],
       },
       {
+        q: 'How do I keep a tenant’s signed agreement?',
+        steps: [
+          'Open the tenant’s page (for a tenant without a smartphone: Managed accounts → their account).',
+          'Under Tenancy agreement tap Upload, then Take a photo (the camera opens) or From the phone.',
+          'Check the photo is clear and tap Upload. Only you and that tenant can open it, for their whole stay.',
+        ],
+      },
+      {
         q: 'A tenant wants to leave.',
         a: ['Their request appears under Requests to leave with their reason and rating. Approve it to end the tenancy: the room becomes empty and the tenant moves to Records with all their history kept. Or decline it with a short note.'],
       },
@@ -189,7 +197,11 @@ const tenantTopics = computed(() => [
       },
       {
         q: 'My landlord gave me app access with my phone number.',
-        steps: ['On the sign-in page, type your phone number and tap Continue.', 'Add your email and create your password. That’s it.'],
+        steps: [
+          'On the sign-in page, type your phone number and tap Continue.',
+          'Add your email: type it, or tap Continue with Google to use your Google email (you can then log in with Google too).',
+          'Create your password. That’s it.',
+        ],
       },
       {
         q: 'How do I connect to my house?',
@@ -264,6 +276,10 @@ const tenantTopics = computed(() => [
       {
         q: 'How do I contact my landlord?',
         a: ['Your landlord’s phone number is on your dashboard: tap it to call or message.'],
+      },
+      {
+        q: 'Where is my tenancy agreement?',
+        a: ['Open Settings → Tenancy agreement (it is also on My home). It shows the photo of the signed agreement your landlord uploaded: tap it to open it full size. Only you and your landlord can open it.'],
       },
       {
         q: 'How do I move out?',

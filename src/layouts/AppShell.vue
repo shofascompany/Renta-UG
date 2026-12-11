@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   LayoutDashboard, Home, CreditCard, Bell, Building2, Users, Wallet, Send, LogOut, X,Briefcase, Archive, Inbox,
   Settings, BarChart3, History, UserCog, DoorOpen, Activity, Megaphone, Server, Download, Crown, ArrowRight, Lock, LifeBuoy, Star,
-  QrCode as QrIcon,
+  QrCode as QrIcon, Zap,
 } from '@lucide/vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -20,6 +20,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import RatePrompt from '@/components/RatePrompt.vue'
 import PreferredPaymentPrompt from '@/components/PreferredPaymentPrompt.vue'
 import OnboardingTour from '@/components/OnboardingTour.vue'
+import SubscribeLock from '@/components/SubscribeLock.vue'
 import { onboarding } from '@/lib/onboarding'
 import { setAppScroll } from '@/lib/pageScroll'
 
@@ -30,17 +31,14 @@ const route = useRoute()
 const router = useRouter()
 const mobileOpen = ref(false)
 
-// Landlord subscription. No free trial: until a payment is confirmed by the main admin (or after it
-// ends) the landlord can only open Subscription, Inbox and Settings.
+// Landlord subscription. No free trial. Until a payment is confirmed by the main admin (or after it ends) the
+// landlord still moves through every page: the overview shows as usual, Subscription, Inbox and Settings work,
+// and every other page shows only a short message with a button to the subscription page (SubscribeLock).
 const sub = computed(() => (auth.isLandlord && billing.loaded && !billing.unavailable ? billing.mine : null))
 const locked = computed(() => Boolean(sub.value && !sub.value.active))
 const OPEN_WHEN_LOCKED = ['/landlord/subscription', '/landlord/inbox', '/landlord/settings']
-const allowedWhenLocked = (path) => OPEN_WHEN_LOCKED.some((p) => path.startsWith(p))
-watch(
-  () => locked.value && !allowedWhenLocked(route.path),
-  (out) => out && router.replace('/landlord/subscription'),
-  { immediate: true },
-)
+const allowedWhenLocked = (path) => path.replace(/\/$/, '') === '/landlord' || OPEN_WHEN_LOCKED.some((p) => path.startsWith(p))
+const pageLocked = computed(() => locked.value && !allowedWhenLocked(route.path))
 // Landlords wait for their subscription status before any page shows, so nothing flashes
 const waitingForBilling = computed(() => auth.isLandlord && !billing.loaded)
 // Setting up (no active subscription yet): business size → package → line → send → confirm → waiting,
@@ -164,6 +162,11 @@ function moveOutDone() {
 const canRate = computed(
   () => rental.loaded && !rental.error && !waitingForBilling.value && !locked.value && !setupMode.value && !unlinked.value && !moveOutMode.value && !route.meta.focus,
 )
+// The welcome screens may also open for a landlord who hasn't subscribed yet (on a page that is open to them);
+// the guided tour then waits until the subscription is active (tour-later)
+const canOnboard = computed(
+  () => rental.loaded && !rental.error && !waitingForBilling.value && !pageLocked.value && !setupMode.value && !unlinked.value && !moveOutMode.value && !route.meta.focus,
+)
 
 // Stable names for menu items (nav-overview, nav-properties, nav-settings…), handy for tests
 const navTag = (to) =>
@@ -182,17 +185,13 @@ const nav = computed(() => {
       { group: 'People & places', to: '/admin2026/room-codes', label: 'QR stickers', short: 'Stickers', icon: QrIcon },
       { group: 'Money', to: '/admin2026/transactions', label: 'Transactions', short: 'Money', icon: History },
       { group: 'Money', to: '/admin2026/subscriptions', label: 'Subscriptions', icon: Crown, badge: billing.pending.length },
+      { group: 'Money', to: '/admin2026/utilities', label: 'Utilities', icon: Zap },
       { group: 'Money', to: '/admin2026/reports', label: 'Statistics', icon: BarChart3 },
       { group: 'Communicate', to: '/admin2026/broadcast', label: 'Announcements', icon: Megaphone },
       { group: 'Communicate', to: '/admin2026/inbox', label: 'Inbox', icon: Inbox, badge: staffUnread.value },
       { group: 'Growth', to: '/admin2026/downloads', label: 'Downloads & visits', icon: Download },
       { group: 'Growth', to: '/admin2026/ratings', label: 'Ratings', icon: Star },
       { group: 'System', to: '/admin2026/system', label: 'Health & settings', short: 'System', icon: Server, also: ['/admin2026/archives'] },
-    ]
-  if (auth.isLandlord && locked.value)
-    return [
-      { to: '/landlord/subscription', label: 'Subscription', icon: Crown, badge: '!' },
-      { to: '/landlord/inbox', label: 'Inbox', icon: Inbox, badge: staffUnread.value },
     ]
   if (auth.isLandlord)
     return [
@@ -203,6 +202,7 @@ const nav = computed(() => {
       { to: '/landlord/tenants', label: 'Tenants', icon: Users },
       { to: '/landlord/managed', label: 'No-smartphone accounts', short: 'Managed', icon: UserCog },
       { to: '/landlord/payments', label: 'Payments', icon: Wallet, badge: rental.pendingCash.length },
+      { to: '/landlord/utilities', label: 'Utilities', icon: Zap, badge: rental.pendingUtilityPayments.length },
       { to: '/landlord/move-outs', label: 'Requests to leave', icon: DoorOpen, badge: rental.pendingMoveOuts.length },
       { to: '/landlord/records', label: 'Records', icon: Archive },
       { to: '/landlord/notifications', label: 'Notices', icon: Send },
@@ -213,6 +213,7 @@ const nav = computed(() => {
     { to: '/tenant', label: 'Dashboard', icon: LayoutDashboard, exact: true },
     { to: '/tenant/home', label: 'My home', icon: Home },
     { to: '/tenant/payments', label: 'Payments', icon: CreditCard },
+    { to: '/tenant/utilities', label: 'Utilities', icon: Zap },
     { to: '/tenant/notifications', label: 'Notifications', icon: Bell, badge: unread.value },
   ]
 })
@@ -245,7 +246,7 @@ const tabs = computed(() => {
     return withActive(keep.map((to) => nav.value.find((i) => i.to === to)))
   }
   if (auth.isLandlord) {
-    const keep = locked.value ? ['/landlord/subscription'] : ['/landlord', '/landlord/properties', '/landlord/tenants', '/landlord/payments']
+    const keep = ['/landlord', '/landlord/properties', '/landlord/tenants', '/landlord/payments']
     return [...withActive(nav.value.filter((i) => keep.includes(i.to))), settingsTab.value]
   }
   if (!auth.isTenant || unlinked.value) return []
@@ -255,9 +256,7 @@ const tabs = computed(() => {
 // Larger screens: links in the top bar
 const topLinks = computed(() => {
   if (auth.isLandlord) {
-    const order = locked.value
-      ? ['/landlord/subscription']
-      : ['/landlord', '/landlord/properties', '/landlord/tenants', '/landlord/payments', '/landlord/notifications', '/landlord/records']
+    const order = ['/landlord', '/landlord/properties', '/landlord/tenants', '/landlord/payments', '/landlord/notifications', '/landlord/records']
     const short = { '/landlord/notifications': 'Notices' }
     return [
       ...withActive(order.map((to) => nav.value.find((i) => i.to === to)).map((i) => ({ ...i, label: short[i.to] ?? i.label }))),
@@ -459,7 +458,7 @@ const logout = useSignOut()
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium text-slate-900">{{ auth.user?.name }}</p>
-              <p class="truncate text-xs text-slate-500">{{ auth.user?.email }}</p>
+              <p class="truncate text-xs text-slate-500">{{ auth.user?.email || auth.profile?.phone }}</p>
             </div>
           </component>
           <!-- Landlords sign out from Settings; the main admin has no Settings page, so keeps this -->
@@ -498,12 +497,12 @@ const logout = useSignOut()
             <button type="button" class="btn-primary mt-5 h-11 rounded-2xl px-6" @click="rental.load()">Try again</button>
           </EmptyState>
         </div>
-        <PageSkeleton v-else-if="!rental.loaded || waitingForBilling || (locked && !allowedWhenLocked(route.path))" />
+        <PageSkeleton v-else-if="!rental.loaded || waitingForBilling" />
         <ConnectLandlord v-else-if="unlinked && !onSettings" />
         <template v-else>
           <!-- Landlord subscription ending / ended -->
           <RouterLink
-            v-if="subBanner"
+            v-if="subBanner && !pageLocked"
             to="/landlord/subscription"
             class="sub-banner mb-5 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm"
             :class="subBanner.tone === 'bad' ? 'sub-bad' : 'sub-warn'"
@@ -515,7 +514,9 @@ const logout = useSignOut()
             <span class="sub-cta hidden shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold sm:inline-flex">{{ subBanner.cta }} <ArrowRight class="size-3.5" /></span>
             <ArrowRight class="size-4 shrink-0 sm:hidden" />
           </RouterLink>
-          <RouterView />
+          <!-- No active subscription: this page shows only a short message and the way to subscribe -->
+          <SubscribeLock v-if="pageLocked" :expired="sub?.state === 'expired'" />
+          <RouterView v-else />
         </template>
       </div>
     </main>
@@ -557,7 +558,7 @@ const logout = useSignOut()
     </Transition>
     <NotificationToast />
     <!-- First sign-in on this device: welcome screens + guided tour. The other pop-ups wait until it's over. -->
-    <OnboardingTour v-if="auth.isLandlord || auth.isTenant" :allowed="canRate" />
+    <OnboardingTour v-if="auth.isLandlord || auth.isTenant" :allowed="canOnboard" :tour-later="locked" />
     <RatePrompt v-if="!auth.isSuperadmin" :allowed="canRate && !onboarding.active" />
     <PreferredPaymentPrompt v-if="auth.isTenant" :allowed="canRate && !onboarding.active" />
   </div>

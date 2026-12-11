@@ -4,7 +4,8 @@ import { useRoute } from 'vue-router'
 // One filter (or search box) of a page.
 //   const show = useFilter('show', 'all', ['all', 'vacant'])   a fixed set of choices
 //   const query = useFilter('q', '')                           free text / any value
-// • A link can choose it (?show=vacant), also when the page is already open.
+//   const month = useFilter('month', '', (v) => /^\d{4}-\d{2}$/.test(v))   any value the check accepts
+// • A link can choose it (?show=vacant), also when the page is already open (not free text: there is no check).
 // • Opening something from the list and going Back brings the filter back as it was.
 const kept = new Map() // this tab only, never saved
 let popped = false
@@ -26,7 +27,8 @@ export function useFilter(key, fallback, allowed = null) {
   const id = `${path}|${key}`
   const linked = () => {
     const v = route.query[key]
-    return typeof v === 'string' && allowed?.includes(v) ? v : undefined
+    if (typeof v !== 'string') return undefined
+    return (typeof allowed === 'function' ? allowed(v) : allowed?.includes(v)) ? v : undefined
   }
   const value = ref((cameBack ? kept.get(id) : undefined) ?? linked() ?? fallback)
   watch(value, (v) => kept.set(id, v), { immediate: true })

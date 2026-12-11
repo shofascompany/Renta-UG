@@ -9,10 +9,10 @@
 -- (e.g. "Rent reminder", "Account security"), followed by the message in `body`.
 -- Safe to run more than once. No data is deleted.
 
--- ── Types ──
+-- ── Types ── (full list, incl. 'utility' from 79, so re-running this on a newer database doesn't fail)
 alter table public.notifications drop constraint if exists notifications_type_check;
 alter table public.notifications add constraint notifications_type_check
-  check (type in ('general', 'maintenance', 'payment', 'reminder', 'security', 'welcome', 'status', 'rent_due'));
+  check (type in ('general', 'maintenance', 'payment', 'reminder', 'security', 'welcome', 'status', 'rent_due', 'utility'));
 
 create index if not exists notifications_tenant_type_created_idx on public.notifications (tenant_id, type, created_at desc);
 

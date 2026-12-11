@@ -3,6 +3,7 @@
 // `db` is a Supabase client created with the SERVICE ROLE key: never use this in the browser.
 import { randomBytes } from 'node:crypto'
 import { phoneKey } from '../src/lib/phone.js'
+import { PHONE_ONLY_EMAIL_DOMAIN, isPlaceholderEmail } from '../src/lib/placeholderEmail.js'
 import { strongPassword, PASSWORD_MESSAGE } from './password.js'
 
 export class HttpError extends Error {
@@ -116,9 +117,8 @@ export async function updateLandlord(db, id, body) {
 // no connection code). They sign in with their PHONE NUMBER the first time, then add their email
 // and choose a password (completeTenantAccount).
 
-// Stand-in email until the tenant adds their own (never shown, never emailed).
-export const PHONE_ONLY_EMAIL_DOMAIN = 'phone-signin.example.com'
-export const isPlaceholderEmail = (email) => String(email ?? '').endsWith(`@${PHONE_ONLY_EMAIL_DOMAIN}`)
+// Stand-in email until the tenant adds their own (never shown, never emailed). The same rule as the browser's.
+export { PHONE_ONLY_EMAIL_DOMAIN, isPlaceholderEmail }
 
 // The signed-in user behind a "Bearer <token>" header + their profile.
 export async function requireUserProfile(db, authorization) {

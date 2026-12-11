@@ -3,25 +3,33 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft, ArrowRight, Sparkles, Wallet, ShieldCheck, Camera, HardDrive, BellRing, Check, Loader2, Smartphone, Download, Zap,
-  LogIn, BellDot,
+  LogIn, BellDot, Phone, CircleCheck,
 } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import LogoMark from './LogoMark.vue'
-import { onboarding, isOnboardingDue, markOnboarded, welcomeSlides, tourSteps } from '@/lib/onboarding'
+import PhoneInput from './PhoneInput.vue'
+import { onboarding, isOnboardingDue, markOnboarded, markWelcomed, isWelcomed, welcomeSlides, tourSteps } from '@/lib/onboarding'
 import { TENANT_PAY_METHODS, TENANT_PAY_METHOD_IDS } from '@/lib/payMethods'
 import { permissionState, askPermission } from '@/lib/devicePermissions'
 import { scrollPageTo, pageScrollY } from '@/lib/pageScroll'
-import { isAndroidPhone, insideApp, rememberedInstalled, confirmedInstalled, promptInstall, waitForInstallable } from '@/lib/installApp'
+import { isValidPhone, toE164 } from '@/lib/phone'
+import {
+  isAndroidPhone, insideApp, rememberedInstalled, confirmedInstalled, canInstallNow, onInstallEvent, promptInstall, waitForInstallable,
+} from '@/lib/installApp'
 
 // The first sign-in on this device (lib/onboarding.js): welcome screens, then a guided tour that lights up the
 // real buttons, page by page. It waits for a normal page (allowed: not paying, setting up, connecting or leaving).
 // Finished or skipped: not shown again on this kind of device. Help & support can show it again.
+// A landlord without an active subscription (tour-later) sees the welcome screens; the tour waits until they subscribe.
 // Welcome screens, in order:
+//   phone    accounts made with Google that have no phone number yet: "Your phone number" (saved on the profile).
+//            Until it is saved, it is asked again (on its own) each time the app is opened.
 //   info     the role's slides (lib/onboarding.js)
 //   pay      tenants: "Which payment method is easier for you?" (saved on the profile, as PreferredPaymentPrompt does)
 //   perms    a checklist: camera, storage, notifications (lib/devicePermissions.js); left out when nothing is left to allow
-//   install  Android phones only, in the browser: "Install the app for a better experience"
-const props = defineProps({ allowed: Boolean })
+//   install  Android phones only, in the browser: an Install button while the app is not on this phone; once it is,
+//            "Open the Renta UG app for a better experience" (words only, no button)
+const props = defineProps({ allowed: Boolean, tourLater: Boolean })
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -42,27 +50,71 @@ const welcomeBtn = ref(null)
 
 const needsPayment = () =>
   auth.isTenant && auth.profile && 'preferred_payment' in auth.profile && !TENANT_PAY_METHOD_IDS.includes(auth.profile.preferred_payment)
+// An account made with Google has no phone number yet (database/75: auth_provider)
+const needsPhone = () => auth.profile?.auth_provider === 'google' && !String(auth.profile?.phone ?? '').trim()
+
+// full: the welcome screens (then the tour) · phone: only the phone number screen (the rest was already seen)
+const runMode = ref('full')
 
 function buildScreens() {
-  const list = slides.value.map((_, i) => ({ kind: 'info', i }))
+  const list = []
+  if (needsPhone()) {
+    list.push({ kind: 'phone' })
+    onboarding.askedPhone = true
+  }
+  phone.value = ''
+  phoneSaved.value = false
+  phoneError.value = ''
+  if (runMode.value === 'phone') return (screens.value = list)
+  list.push(...slides.value.map((_, i) => ({ kind: 'info', i })))
   if (needsPayment()) {
     list.push({ kind: 'pay' })
     onboarding.askedPayment = true
   }
   list.push({ kind: 'perms' })
-  if (isAndroidPhone() && !insideApp() && !rememberedInstalled()) list.push({ kind: 'install' })
+  if (isAndroidPhone() && !insideApp()) list.push({ kind: 'install' })
   screens.value = list
   pay.value = ''
   paySaved.value = false
   payError.value = ''
   install.value = 'idle'
-  // Nothing left to allow, or the app is already on this phone: those screens are left out (if not reached yet)
+  checkInstalled()
+  // Nothing left to allow: that screen is left out (if not reached yet)
   checkPerms().then(() => perms.every((p) => !askable(p)) && drop('perms'))
-  confirmedInstalled().then((yes) => yes && drop('install'))
 }
 function drop(kind) {
   const i = screens.value.findIndex((s) => s.kind === kind)
   if (i > slide.value) screens.value = screens.value.filter((_, n) => n !== i)
+}
+
+// ── phone: accounts made with Google ──
+const phone = ref('') // "+256772123456" (PhoneInput)
+const phoneSaved = ref(false)
+const phoneBusy = ref(false)
+const phoneError = ref('')
+// Moving on is only possible once the number is saved (Skip / Not now close the screens; it is asked again next time)
+const phoneBlocks = computed(() => screen.value.kind === 'phone' && !phoneSaved.value)
+// Typing again after saving: the new number is saved on Next
+watch(phone, () => {
+  phoneError.value = ''
+  phoneSaved.value = false
+})
+async function savePhone() {
+  phoneError.value = ''
+  if (!phone.value) return void (phoneError.value = 'Enter your phone number.')
+  const e164 = toE164(phone.value)
+  if (!isValidPhone(phone.value) || !e164) return void (phoneError.value = 'Enter a valid phone number, for example 772 123 456.')
+  phoneBusy.value = true
+  try {
+    await auth.setPhone(e164)
+    phoneSaved.value = true
+    return true
+  } catch (e) {
+    phoneError.value = e.message || 'Could not save your phone number. Check your connection and try again.'
+    return false
+  } finally {
+    phoneBusy.value = false
+  }
 }
 
 // ── pay: which payment method is easier ──
@@ -79,7 +131,7 @@ function choosePay(id) {
 // ── perms: camera, storage, notifications ──
 const perms = reactive([
   { id: 'camera', icon: Camera, title: 'Camera', text: 'To scan room QR codes', blocked: 'Blocked: allow the camera in your browser’s site settings.', state: 'checking', busy: false },
-  { id: 'storage', icon: HardDrive, title: 'Storage', text: 'Keeps your account and receipts on this phone', blocked: 'Your browser decides this one. It is usually allowed once the app is installed.', state: 'checking', busy: false },
+  { id: 'storage', icon: HardDrive, title: 'Storage', text: 'To save your receipts and reports on this phone', blocked: 'Storage isn’t available: free up some space on your phone, or allow this site to save data in your browser’s settings.', state: 'checking', busy: false },
   { id: 'notifications', icon: BellRing, title: 'Notifications', text: 'Payment confirmations and rent reminders', blocked: 'Blocked: allow notifications in your browser’s site settings.', state: 'checking', busy: false },
 ])
 // Can still be asked (storage can be asked again: the browser may say yes later)
@@ -99,19 +151,46 @@ async function allow(p) {
   }
 }
 
-// ── install: Android phones ──
+// ── install: Android phones, in the browser ──
+// Not installed: the Install button. Installed (the browser said so): "Open in the app for a better experience",
+// words only. A browser that offers to install it again (beforeinstallprompt) means it is not on this phone.
 const install = ref('idle') // idle | busy | done | hint (the browser didn't offer it: say how)
+const appInstalled = ref(false)
+function checkInstalled() {
+  appInstalled.value = !canInstallNow() && rememberedInstalled()
+  confirmedInstalled().then((yes) => yes === true && !canInstallNow() && (appInstalled.value = true))
+}
+const stopInstallEvents = onInstallEvent((what) => {
+  if (what === 'installed') {
+    appInstalled.value = true
+    install.value = 'idle'
+  } else if (what === 'available') {
+    appInstalled.value = false
+    if (install.value === 'hint') install.value = 'idle'
+  }
+})
 async function installApp() {
   if (install.value === 'busy' || install.value === 'done') return
   install.value = 'busy'
-  if (!(await waitForInstallable(1500))) return (install.value = 'hint')
+  // The browser shows its install question only right after a tap: ask at once when it is ready, or wait a
+  // moment for it (it gets ready shortly after the page loads)
+  if (!canInstallNow() && !(await waitForInstallable(2500))) {
+    if ((await confirmedInstalled()) === true) {
+      appInstalled.value = true
+      install.value = 'idle'
+    } else install.value = 'hint'
+    return
+  }
   const outcome = await promptInstall().catch(() => 'unavailable')
   install.value = outcome === 'accepted' ? 'done' : outcome === 'unavailable' ? 'hint' : 'idle'
 }
 
+const busy = computed(() => payBusy.value || phoneBusy.value)
 const ctaLabel = computed(() => {
+  if (screen.value.kind === 'phone' && !phoneSaved.value) return phoneBusy.value ? 'Saving…' : 'Save and continue'
   if (screen.value.kind === 'pay' && pay.value && !paySaved.value) return payBusy.value ? 'Saving…' : 'Save and continue'
-  return lastSlide.value ? 'Show me around' : 'Next'
+  if (!lastSlide.value) return 'Next'
+  return runMode.value === 'phone' || props.tourLater ? 'Done' : 'Show me around'
 })
 
 // Guided tour
@@ -133,16 +212,31 @@ let replayWanted = false
 
 watch(stage, (s) => (onboarding.active = Boolean(s)), { immediate: true }) // other pop-ups wait meanwhile
 
+const atHome = () => route.path.replace(/\/$/, '') === (auth.isLandlord ? '/landlord' : '/tenant')
+
 function maybeStart() {
   const id = auth.user?.id
   if (stage.value || !props.allowed || !id) return
-  if (!replayWanted && !isOnboardingDue(id)) return
-  replayWanted = false
+  if (replayWanted) {
+    replayWanted = false
+    return open('full')
+  }
+  if (!isOnboardingDue(id)) return askPhone()
+  // The welcome screens were seen before the subscription: the tour starts once there is one, from the dashboard
+  if (isWelcomed(id)) return props.tourLater || !atHome() ? askPhone() : startTour()
+  open('full')
+}
+// The phone number is still missing (Skip / Not now): asked on its own, once each time the app is opened
+function askPhone() {
+  if (!onboarding.askedPhone && needsPhone()) open('phone')
+}
+function open(mode) {
+  runMode.value = mode
   slide.value = 0
   buildScreens()
-  stage.value = 'welcome'
+  if (screens.value.length) stage.value = 'welcome'
 }
-watch(() => [props.allowed, auth.user?.id], maybeStart, { immediate: true })
+watch(() => [props.allowed, auth.user?.id, props.tourLater, route.path], maybeStart, { immediate: true })
 watch(
   () => onboarding.replay,
   () => {
@@ -151,9 +245,10 @@ watch(
   },
 )
 
-function finish() {
+// done: finished or skipped, not shown again on this device. Closing the phone screen alone keeps everything due.
+function close(done) {
   const id = auth.user?.id
-  if (id) markOnboarded(id)
+  if (done && id) markOnboarded(id)
   replayWanted = false
   runId++
   cancelAnimationFrame(raf)
@@ -161,10 +256,13 @@ function finish() {
   rect.value = null
   stage.value = null
 }
+const finish = () => close(true)
+const dismiss = () => close(stage.value !== 'welcome' || runMode.value !== 'phone') // Skip, Not now, Escape
 
 // ── Welcome screens ──
 async function nextSlide() {
-  if (payBusy.value) return
+  if (busy.value) return
+  if (phoneBlocks.value && !(await savePhone())) return
   if (screen.value.kind === 'pay' && pay.value && !paySaved.value) {
     payBusy.value = true
     payError.value = ''
@@ -178,24 +276,39 @@ async function nextSlide() {
       payBusy.value = false
     }
   }
-  if (lastSlide.value) startTour()
-  else slide.value++
+  if (!lastSlide.value) return void slide.value++
+  if (runMode.value === 'phone') return close(false)
+  // No subscription yet: the pages the tour shows are locked, so it waits (maybeStart)
+  if (props.tourLater) {
+    markWelcomed(auth.user?.id)
+    return close(false)
+  }
+  startTour()
 }
-// Swipe between the screens
+const forward = () => !lastSlide.value && !phoneBlocks.value && slide.value++
+const backward = () => slide.value > 0 && slide.value--
+const goTo = (i) => (i <= slide.value || !phoneBlocks.value) && (slide.value = i)
+// Swipe between the screens (not while picking a country or selecting typed text)
 let swipeX = null
-const swipeStart = (e) => (swipeX = e.clientX)
+const swipeStart = (e) => (swipeX = e.target.closest?.('input, .menu-panel') ? null : e.clientX)
 function swipeEnd(e) {
   if (swipeX === null) return
   const dx = e.clientX - swipeX
   swipeX = null
-  if (dx < -50 && !lastSlide.value) slide.value++
-  else if (dx > 50 && slide.value > 0) slide.value--
+  if (dx < -50) forward()
+  else if (dx > 50) backward()
+}
+function phoneEnter(e) {
+  if (e.target.tagName !== 'INPUT') return
+  e.preventDefault()
+  nextSlide()
 }
 
 // ── Guided tour ──
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 function startTour() {
+  runMode.value = 'full'
   stepIndex.value = 0
   stage.value = 'tour'
   run(1)
@@ -346,14 +459,16 @@ watch(showing, async (v) => {
   else welcomeBtn.value?.focus({ preventScroll: true })
 })
 
-// Keyboard: arrows move, Escape closes, Tab stays inside
+// Keyboard: arrows move, Escape closes, Tab stays inside. An open country list handles its own keys
+// (useAnchoredMenu: Escape closes only the list); arrows in a text box move the cursor.
 function onKey(e) {
   if (!showing.value) return
-  if (e.key === 'Escape') return finish()
-  if (e.key === 'ArrowRight') return stage.value === 'tour' ? next() : !lastSlide.value && slide.value++
-  if (e.key === 'ArrowLeft') return stage.value === 'tour' ? back() : slide.value > 0 && slide.value--
+  if (e.key === 'Escape') return dismiss()
+  const typing = e.target?.closest?.('input, textarea, .menu-panel')
+  if (e.key === 'ArrowRight' && !typing) return stage.value === 'tour' ? next() : forward()
+  if (e.key === 'ArrowLeft' && !typing) return stage.value === 'tour' ? back() : backward()
   if (e.key !== 'Tab' || !root.value) return
-  const items = [...root.value.querySelectorAll('button:not([disabled])')]
+  const items = [...root.value.querySelectorAll('button:not([disabled]), input:not([disabled]):not([tabindex="-1"])')]
   if (!items.length) return
   const i = items.indexOf(document.activeElement)
   if (e.shiftKey && i <= 0) (e.preventDefault(), items.at(-1).focus())
@@ -362,6 +477,7 @@ function onKey(e) {
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
+  stopInstallEvents()
   cancelAnimationFrame(raf)
   runId++
   onboarding.active = false
@@ -386,13 +502,29 @@ onBeforeUnmount(() => {
         <div class="ob-glow" aria-hidden="true" />
         <header class="relative mx-auto flex w-full max-w-md items-center justify-between px-5 pt-[max(1.1rem,env(safe-area-inset-top))]">
           <span class="flex items-center gap-2"><LogoMark class="size-8" /><span class="ob-brand">Renta UG</span></span>
-          <button type="button" class="ob-skip" @click="finish">Skip</button>
+          <button type="button" class="ob-skip" @click="dismiss">Skip</button>
         </header>
 
         <div class="relative flex min-h-0 flex-1 overflow-y-auto px-6 py-4 text-center">
           <Transition name="ob-slide" mode="out-in">
+            <!-- phone: accounts made with Google -->
+            <div v-if="screen.kind === 'phone'" :key="slide" class="m-auto w-full max-w-sm">
+              <span class="ob-ico ob-ico-sm mx-auto"><Phone class="size-8" stroke-width="1.75" /></span>
+              <h1 id="ob-welcome-title" class="ob-title mt-5">What’s your phone number?</h1>
+              <p class="ob-text mt-2">
+                {{ auth.isLandlord ? 'Your tenants use it to call or message you about rent.' : 'Your landlord uses it to reach you about rent and your home.' }}
+              </p>
+              <div class="ob-phone mt-6 text-left" @keydown.enter="phoneEnter">
+                <label for="ob-phone" class="ob-label">Phone number</label>
+                <PhoneInput id="ob-phone" v-model="phone" class="mt-1.5" />
+              </div>
+              <p v-if="phoneSaved" class="ob-ok mt-3"><CircleCheck class="size-4" /> Saved to your account</p>
+              <p v-else-if="phoneError" class="ob-error mt-3" role="alert">{{ phoneError }}</p>
+              <p v-else class="ob-fine mt-3">You can change it any time in Settings → Account.</p>
+            </div>
+
             <!-- info -->
-            <div v-if="screen.kind === 'info'" :key="slide" class="m-auto w-full max-w-sm">
+            <div v-else-if="screen.kind === 'info'" :key="slide" class="m-auto w-full max-w-sm">
               <span class="ob-ico mx-auto"><component :is="info.icon" class="size-10" stroke-width="1.75" /></span>
               <h1 id="ob-welcome-title" class="ob-title mt-7">{{ info.title }}</h1>
               <p class="ob-text mt-3">{{ info.text }}</p>
@@ -458,7 +590,16 @@ onBeforeUnmount(() => {
               <p class="ob-fine mt-3">{{ permsDone }} of {{ perms.length }} allowed · change them any time in your phone's settings</p>
             </div>
 
-            <!-- install: Android phones -->
+            <!-- install: Android phones. Already installed: words only, no button -->
+            <div v-else-if="screen.kind === 'install' && (appInstalled || install === 'done')" :key="`${slide}-in-app`" class="m-auto w-full max-w-sm">
+              <span class="ob-ico ob-ico-sm mx-auto"><Smartphone class="size-8" stroke-width="1.75" /></span>
+              <h1 id="ob-welcome-title" class="ob-title mt-5">Open in the app for a better experience</h1>
+              <p class="ob-text mt-2">
+                {{ install === 'done' ? 'Renta UG is being added to this phone.' : 'Renta UG is installed on this phone.' }}
+                Open it from your home screen: it opens faster, keeps you logged in and gets notifications like any other app.
+              </p>
+              <p class="ob-ok mt-5"><CircleCheck class="size-4" /> {{ install === 'done' ? 'Installing on this phone' : 'Installed on this phone' }}</p>
+            </div>
             <div v-else-if="screen.kind === 'install'" :key="slide" class="m-auto w-full max-w-sm">
               <span class="ob-ico ob-ico-sm mx-auto"><Smartphone class="size-8" stroke-width="1.75" /></span>
               <h1 id="ob-welcome-title" class="ob-title mt-5">Install the app for a better experience</h1>
@@ -467,9 +608,8 @@ onBeforeUnmount(() => {
                 <li><span class="ob-perk-ico"><LogIn class="size-4" /></span> Keeps you logged in</li>
                 <li><span class="ob-perk-ico"><BellDot class="size-4" /></span> Notifications arrive like any other app</li>
               </ul>
-              <button type="button" class="ob-install mt-6" :disabled="install === 'busy' || install === 'done'" @click="installApp">
-                <template v-if="install === 'done'"><Check class="size-5" stroke-width="3" /> Installed: find Renta on your home screen</template>
-                <template v-else-if="install === 'busy'"><Loader2 class="size-5 animate-spin" /> Opening…</template>
+              <button type="button" class="ob-install mt-6" :disabled="install === 'busy'" @click="installApp">
+                <template v-if="install === 'busy'"><Loader2 class="size-5 animate-spin" /> Opening…</template>
                 <template v-else><Download class="size-5" /> Install the app</template>
               </button>
               <p v-if="install === 'hint'" class="ob-fine mt-3" role="status">
@@ -489,14 +629,15 @@ onBeforeUnmount(() => {
               :class="i === slide && 'ob-dot-on'"
               :aria-label="`Screen ${i + 1} of ${screens.length}`"
               :aria-current="i === slide ? 'step' : undefined"
-              @click="slide = i"
+              :disabled="i > slide && phoneBlocks"
+              @click="goTo(i)"
             />
           </div>
-          <button ref="welcomeBtn" type="button" class="ob-cta mt-6" :disabled="payBusy" @click="nextSlide">
-            <Loader2 v-if="payBusy" class="size-4.5 animate-spin" />
-            {{ ctaLabel }} <ArrowRight v-if="!payBusy" class="size-4.5" />
+          <button ref="welcomeBtn" type="button" class="ob-cta mt-6" :disabled="busy" @click="nextSlide">
+            <Loader2 v-if="busy" class="size-4.5 animate-spin" />
+            {{ ctaLabel }} <ArrowRight v-if="!busy" class="size-4.5" />
           </button>
-          <button v-if="lastSlide" type="button" class="ob-later mt-2" @click="finish">Not now</button>
+          <button v-if="lastSlide && (runMode === 'phone' || !tourLater)" type="button" class="ob-later mt-2" @click="dismiss">Not now</button>
           <div v-else class="ob-later mt-2" aria-hidden="true" />
         </footer>
       </div>
@@ -597,6 +738,10 @@ onBeforeUnmount(() => {
 .ob-cta:disabled { opacity: 0.85; }
 .ob-ico-sm { width: 4.25rem; height: 4.25rem; border-radius: 1.4rem; }
 .ob-welcome .ob-title { text-wrap: balance; }
+
+/* phone */
+.ob-label { display: block; font-size: 0.85rem; font-weight: 600; color: rgb(255 255 255 / 0.85); }
+.ob-phone :deep(input) { user-select: text; }
 
 /* pay: two cards to choose from */
 .ob-opt {
@@ -700,4 +845,9 @@ html.dark .ob-card { background: #0d0d0d; box-shadow: inset 0 0 0 1px rgb(255 25
   .ob-glide, .ob-slide-enter-active, .ob-slide-leave-active, .ob-bar > span { transition: none; }
   .ob-slide-enter-from, .ob-slide-leave-to { transform: none; }
 }
+</style>
+
+<style>
+/* The country list of the phone screen opens above the welcome screens (both sit at z-index 80 otherwise) */
+body:has(.ob-welcome) .menu-panel { z-index: 90; }
 </style>

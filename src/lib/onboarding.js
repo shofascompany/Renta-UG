@@ -8,6 +8,7 @@ import { isInstalledApp } from './runtime.js'
 const kind = () => (isInstalledApp() ? 'app' : 'web')
 const seenKey = (id) => `renta:tour-seen:${kind()}:${id}`
 const dueKey = (id) => `renta:tour-due:${kind()}:${id}`
+const welcomedKey = (id) => `renta:tour-welcomed:${kind()}:${id}`
 
 // Called by every kind of sign-in (stores/auth.js): the tour becomes due if this account hasn't seen it here.
 // It waits until the account can be used (a new landlord sets a password and pays first; a new tenant connects).
@@ -30,16 +31,34 @@ export function isOnboardingDue(id) {
 export function markOnboarded(id) {
   try {
     localStorage.removeItem(dueKey(id))
+    localStorage.removeItem(welcomedKey(id))
     localStorage.setItem(seenKey(id), '1')
   } catch {
     /* storage blocked */
   }
 }
+// A landlord who hasn't subscribed yet sees the welcome screens first; the guided tour waits for the subscription
+// (its pages are locked until then). welcomed = the welcome screens are done, the tour is still to come.
+export function markWelcomed(id) {
+  try {
+    localStorage.setItem(welcomedKey(id), '1')
+  } catch {
+    /* storage blocked */
+  }
+}
+export function isWelcomed(id) {
+  try {
+    return Boolean(id) && localStorage.getItem(welcomedKey(id)) === '1'
+  } catch {
+    return false
+  }
+}
 
 // active: on screen (other pop-ups wait). replay: bumped by Help & support's "Show me around".
 // askedPayment: the welcome screens already asked how they prefer to pay (PreferredPaymentPrompt waits until
-// the app is opened again)
-export const onboarding = reactive({ active: false, replay: 0, askedPayment: false })
+// the app is opened again). askedPhone: an account made with Google was asked for its phone number (asked again
+// next time the app is opened while it is still missing)
+export const onboarding = reactive({ active: false, replay: 0, askedPayment: false, askedPhone: false })
 export const replayOnboarding = () => onboarding.replay++
 
 // ── The welcome screens ──

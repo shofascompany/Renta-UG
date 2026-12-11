@@ -2,7 +2,8 @@
 import BaseSelect from '@/components/BaseSelect.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus, Search, Building2, House, DoorOpen, HousePlus, Minus, ArrowLeft } from '@lucide/vue'
+import { Plus, Search, Building2, House, DoorOpen, HousePlus, Minus, ArrowLeft, ListFilter, Check, X, LayoutGrid, UserCheck, AlertCircle } from '@lucide/vue'
+import DropMenu from '@/components/admin/DropMenu.vue'
 import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { searcher } from '@/lib/search'
@@ -20,7 +21,18 @@ const a = useRentAnalytics()
 const collectedAt = (id) => a.byHouse.value.find((h) => h.id === id)?.value ?? 0
 
 const query = useFilter('q', '')
-const show = useFilter('show', 'all', ['all', 'rentals', 'houses', 'vacant'])
+// The filter drop-down (icon button beside the search). Rentals / houses show whole properties; the last three
+// show every room and house on its own.
+const FILTERS = [
+  { key: 'all', label: 'All properties', sub: 'Rentals and houses', icon: LayoutGrid, ico: 'bg-slate-100 text-slate-600' },
+  { key: 'rentals', label: 'Rentals', sub: 'Businesses with rooms', icon: Building2, ico: 'bg-teal-50 text-teal-700' },
+  { key: 'houses', label: 'Houses', sub: 'Single houses', icon: House, ico: 'bg-sky-50 text-sky-700' },
+  { key: 'vacant', label: 'Vacant', sub: 'Ready for a tenant', icon: DoorOpen, ico: 'bg-amber-50 text-amber-700' },
+  { key: 'occupied', label: 'Occupied', sub: 'Rooms and houses with a tenant', icon: UserCheck, ico: 'bg-emerald-50 text-emerald-700' },
+  { key: 'owing', label: 'Rent owed', sub: 'The tenant has not paid in full', icon: AlertCircle, ico: 'bg-red-50 text-red-700' },
+]
+const show = useFilter('show', 'all', FILTERS.map((f) => f.key))
+const filterNow = computed(() => FILTERS.find((f) => f.key === show.value) ?? FILTERS[0])
 
 const rentals = computed(() =>
   rental.rentals.map((r) => {
@@ -43,19 +55,45 @@ const houses = computed(() =>
     .filter((p) => !p.rentalId || !rental.rentalById(p.rentalId))
     .map((p) => ({ ...p, tenant: rental.tenantForProperty(p.id) })),
 )
-const vacantUnits = computed(() =>
+// Every room and house on its own, with its tenant and what they owe (for Vacant / Occupied / Rent owed)
+const allUnits = computed(() =>
   rental.properties
-    .filter((p) => !rental.tenantForProperty(p.id))
+    .map((p) => {
+      const tenant = rental.tenantForProperty(p.id) ?? null
+      const pay = tenant ? rental.payStateFor(tenant.id) : null
+      return { ...p, tenant, owed: pay && pay.key !== 'paid' ? pay.owed ?? 0 : 0 }
+    })
     .sort((x, y) => naturalCompare(rental.placeName(x.id), rental.placeName(y.id))),
 )
+const UNIT_TESTS = {
+  vacant: (p) => !p.tenant,
+  occupied: (p) => Boolean(p.tenant),
+  owing: (p) => Boolean(p.tenant) && p.owed > 0,
+}
 
 // A rental is also found by its rooms and the people in them
 const match = computed(() => searcher(query.value))
 const people = (p) => [p.name, rental.tenantForProperty(p.id)?.name, rental.tenantForProperty(p.id)?.phone]
-const shownRentals = computed(() => (['all', 'rentals'].includes(show.value) ? rentals.value.filter((r) => match.value(r.name, r.location, r.type) || r.rooms.some((p) => match.value(r.name, r.location, people(p)))) : []))
-const shownHouses = computed(() => (['all', 'houses'].includes(show.value) ? houses.value.filter((p) => match.value(p.location, p.type, people(p))) : []))
-const shownVacant = computed(() => (show.value === 'vacant' ? vacantUnits.value.filter((p) => match.value(rental.placeName(p.id), p.location, p.type)) : []))
-const nothing = computed(() => !shownRentals.value.length && !shownHouses.value.length && !shownVacant.value.length)
+const foundRentals = computed(() => rentals.value.filter((r) => match.value(r.name, r.location, r.type) || r.rooms.some((p) => match.value(r.name, r.location, people(p)))))
+const foundHouses = computed(() => houses.value.filter((p) => match.value(p.location, p.type, people(p))))
+const foundUnits = computed(() => allUnits.value.filter((p) => match.value(rental.placeName(p.id), p.location, p.type, people(p))))
+const shownRentals = computed(() => (['all', 'rentals'].includes(show.value) ? foundRentals.value : []))
+const shownHouses = computed(() => (['all', 'houses'].includes(show.value) ? foundHouses.value : []))
+const shownUnits = computed(() => (UNIT_TESTS[show.value] ? foundUnits.value.filter(UNIT_TESTS[show.value]) : []))
+const nothing = computed(() => !shownRentals.value.length && !shownHouses.value.length && !shownUnits.value.length)
+// Beside each filter: how many it shows with the search as it is
+const counts = computed(() => ({
+  all: foundRentals.value.length + foundHouses.value.length,
+  rentals: foundRentals.value.length,
+  houses: foundHouses.value.length,
+  ...Object.fromEntries(Object.entries(UNIT_TESTS).map(([k, test]) => [k, foundUnits.value.filter(test).length])),
+}))
+const UNIT_LOOK = {
+  vacant: { title: 'Ready for a tenant', tile: 'tile-amber' },
+  occupied: { title: 'Occupied', tile: 'tile-sky' },
+  owing: { title: 'Rent owed', tile: 'tile-rose' },
+}
+const owedTotal = computed(() => shownUnits.value.reduce((s, p) => s + p.owed, 0))
 
 const units = computed(() => rental.properties.length)
 const occupiedUnits = computed(() => rental.properties.filter((p) => rental.tenantForProperty(p.id)).length)
@@ -140,23 +178,43 @@ const title = computed(() => ({ choose: 'Add property', house: 'Add a house', re
       <button class="btn-primary h-10 max-lg:hidden" data-tour="add-property" @click="startAdd"><Plus class="size-[1.1rem]" stroke-width="2.5" /> Add property</button>
     </AdminHeader>
 
-    <!-- Search + filter -->
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-      <div class="relative flex-1">
+    <!-- Search · filter (icon with a drop-down) -->
+    <div class="flex items-center gap-2">
+      <div class="relative min-w-0 flex-1">
         <Search class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-slate-400" />
         <input v-model="query" class="input h-11 rounded-xl bg-white pl-10" placeholder="Search name, location, room or tenant" />
       </div>
-      <div class="grid grid-cols-4 rounded-xl bg-slate-100 p-1 text-sm" role="tablist" data-tour="property-filter">
-        <button
-          v-for="f in [['all', 'All'], ['rentals', 'Rentals'], ['houses', 'Houses'], ['vacant', 'Vacant']]"
-          :key="f[0]"
-          role="tab"
-          :aria-selected="show === f[0]"
-          class="h-9 rounded-lg px-3 font-medium transition"
-          :class="show === f[0] ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
-          @click="show = f[0]"
-        >{{ f[1] }}</button>
-      </div>
+      <DropMenu label="Filter properties" title="Show" width="w-72" trigger-class="tool-btn" :class="show !== 'all' && 'is-on'" data-tour="property-filter">
+        <template #trigger>
+          <ListFilter class="size-[1.15rem]" />
+          <span class="hidden sm:inline">{{ filterNow.label }}</span>
+          <span v-if="show !== 'all'" class="tool-dot" />
+        </template>
+        <template #default="{ close }">
+          <button
+            v-for="f in FILTERS"
+            :key="f.key"
+            type="button"
+            role="menuitemradio"
+            :aria-checked="show === f.key"
+            class="menu-item"
+            :class="show === f.key && 'menu-item-on'"
+            @click="show = f.key; close()"
+          >
+            <span class="menu-ico" :class="f.ico"><component :is="f.icon" class="size-4" /></span>
+            <span class="flex-1 text-left">{{ f.label }}<span class="menu-sub">{{ f.sub }}</span></span>
+            <span class="menu-count">{{ counts[f.key] }}</span>
+            <span v-if="show === f.key" class="menu-check"><Check class="size-3" stroke-width="3" /></span>
+          </button>
+        </template>
+      </DropMenu>
+    </div>
+
+    <!-- Active filter chip -->
+    <div v-if="show !== 'all'" class="mt-3 flex">
+      <button type="button" class="inline-flex items-center gap-1.5 rounded-full bg-brand-50 py-1.5 pr-2.5 pl-3 text-xs font-semibold text-brand-700" @click="show = 'all'">
+        {{ filterNow.label }} · {{ counts[show] }} <X class="size-3.5" />
+      </button>
     </div>
 
     <!-- Rentals -->
@@ -203,21 +261,34 @@ const title = computed(() => ({ choose: 'Add property', house: 'Add a house', re
       </div>
     </section>
 
-    <!-- Vacant rooms and houses -->
-    <section v-if="shownVacant.length" class="rise mt-6" style="--d: 60ms">
-      <h2 class="section-title">Ready for a tenant</h2>
+    <!-- Rooms and houses on their own: vacant, occupied or with rent owed -->
+    <section v-if="shownUnits.length" class="rise mt-6" style="--d: 60ms">
+      <div class="flex items-baseline justify-between gap-3">
+        <h2 class="section-title">{{ UNIT_LOOK[show].title }}</h2>
+        <p v-if="show === 'owing'" class="mb-2.5 px-1 text-xs font-semibold text-red-600 tabular-nums">{{ formatUGX(owedTotal) }} owed</p>
+      </div>
       <div class="sheet">
         <ul class="divide-y divide-slate-100">
           <ListRow
-            v-for="p in shownVacant"
+            v-for="p in shownUnits"
             :key="p.id"
             :to="`/landlord/properties/${p.id}`"
             :title="rental.placeName(p.id)"
-            :subtitle="p.location"
+            :subtitle="p.tenant ? `${p.tenant.name} · ${p.location}` : p.location"
             :value="formatUGX(p.rent)"
-            value-sub="a month"
           >
-            <template #icon><span class="icon-tile tile-amber"><component :is="p.rentalId ? DoorOpen : House" class="size-[1.35rem]" /></span></template>
+            <template #value>
+              <template v-if="show === 'owing'">
+                <p class="text-sm font-semibold text-red-600 tabular-nums">{{ formatUGX(p.owed) }}</p>
+                <p class="mt-0.5 text-[11px] text-slate-500">owed</p>
+              </template>
+              <template v-else>
+                <p class="text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(p.rent) }}</p>
+                <PayStatus v-if="p.tenant" class="mt-1" :tenant-id="p.tenant.id" />
+                <p v-else class="mt-0.5 text-[11px] text-slate-500">a month</p>
+              </template>
+            </template>
+            <template #icon><span class="icon-tile" :class="UNIT_LOOK[show].tile"><component :is="p.rentalId ? DoorOpen : House" class="size-[1.35rem]" /></span></template>
           </ListRow>
         </ul>
       </div>
@@ -404,4 +475,39 @@ const title = computed(() => ({ choose: 'Add property', house: 'Add a house', re
 @media (prefers-reduced-motion: reduce) {
   .fab { animation: none; }
 }
+/* Rent owed: a red tile, like the other gradient tiles (main.css) */
+.tile-rose { background: linear-gradient(140deg, #fb7185 0%, #be123c 100%); --tile-shadow: rgb(190 18 60 / 0.7); }
+
+/* Toolbar button (filter) */
+:deep(.tool-btn) {
+  position: relative;
+  display: inline-flex;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-slate-200);
+  background: var(--color-white);
+  padding: 0 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-slate-700);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+:deep(.tool-btn:hover) { background: var(--color-slate-50); }
+:deep(.tool-btn[aria-expanded='true']) { border-color: var(--color-brand-200); background: var(--color-brand-50); color: var(--color-brand-700); }
+.is-on :deep(.tool-btn) { border-color: var(--color-brand-200); color: var(--color-brand-700); }
+.tool-dot {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--color-brand-600);
+  box-shadow: 0 0 0 2px var(--color-white);
+}
+@media (min-width: 640px) { .tool-dot { position: static; box-shadow: none; } }
 </style>

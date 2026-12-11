@@ -77,37 +77,26 @@ async function choosePreferred(id) {
 }
 watch(prefChoice, choosePreferred)
 
-// ── Sign-in methods: Continue with Google, linked or not ──
+// ── Sign-in methods: link Continue with Google. Once Google is linked, this part is no longer shown. ──
 const googleOk = googleAvailable()
-const methods = ref(null) // { password, google: { email, linkedAt } | null }
-const googleBusy = ref(false)
-const googleError = ref('')
+const methods = ref(null) // { password, google: { email, linkedAt } | null }, or null if it could not be read
+const methodsLoaded = ref(false)
 const googleSaved = ref('')
-const confirmUnlink = ref(false)
-const loadMethods = async () => (methods.value = await auth.signInMethods())
+const loadMethods = async () => {
+  methods.value = await auth.signInMethods()
+  methodsLoaded.value = true
+}
 onMounted(loadMethods)
+// Shown only while Google is not linked (checked first, so a linked account never sees it flash up)
+const showGoogle = computed(() => !auth.isSuperadmin && googleOk && methodsLoaded.value && !methods.value?.google)
 async function onLinked(res) {
   googleSaved.value = `Google is linked. You can now log in with Continue with Google (${res.email}).`
   await loadMethods()
 }
-async function unlinkGoogle() {
-  googleBusy.value = true
-  googleError.value = ''
-  googleSaved.value = ''
-  try {
-    await auth.unlinkGoogle()
-    googleSaved.value = 'Google is unlinked. Log in with your email and password.'
-    confirmUnlink.value = false
-    await loadMethods()
-  } catch (e) {
-    googleError.value = e.message
-  } finally {
-    googleBusy.value = false
-  }
-}
 
+// The email they registered: typed in, or from Google (never the stand-in a landlord-made login starts with)
 const details = computed(() => [
-  { icon: Mail, label: 'Email', value: auth.user?.email },
+  { icon: Mail, label: 'Email', value: auth.user?.email || 'Not added yet' },
   { icon: ShieldCheck, label: 'Account type', value: auth.isLandlord ? 'Landlord' : 'Tenant' },
   { icon: CalendarDays, label: 'Member since', value: formatDate(auth.profile?.created_at) },
 ])
@@ -182,8 +171,8 @@ const details = computed(() => [
       </div>
     </section>
 
-    <!-- Sign-in methods: Continue with Google -->
-    <section v-if="!auth.isSuperadmin && (googleOk || methods?.google)">
+    <!-- Sign-in methods: link Continue with Google (gone once Google is linked) -->
+    <section v-if="showGoogle">
       <h2 class="mb-3 px-1 text-xs font-medium tracking-wide text-slate-400 uppercase">Sign-in methods</h2>
       <div class="card p-4 sm:p-5">
         <div class="flex items-center gap-4">
@@ -197,39 +186,18 @@ const details = computed(() => [
           </div>
           <div class="min-w-0 flex-1">
             <p class="text-sm font-medium text-slate-900">Google</p>
-            <p class="mt-0.5 truncate text-sm text-slate-500">{{ methods?.google ? `Linked: ${methods.google.email}` : 'Not linked' }}</p>
-          </div>
-          <button
-            v-if="methods?.google && methods.password && !confirmUnlink"
-            type="button"
-            class="btn-secondary shrink-0"
-            :disabled="googleBusy"
-            @click="(confirmUnlink = true), (googleSaved = '')"
-          >
-            Unlink
-          </button>
-        </div>
-
-        <div v-if="confirmUnlink" class="mt-4 rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">
-          <p>Unlink Google? You will log in with your email and password. You can link it again at any time.</p>
-          <div class="mt-3 flex justify-end gap-2">
-            <button type="button" class="btn-secondary" :disabled="googleBusy" @click="confirmUnlink = false">Cancel</button>
-            <button type="button" class="btn-primary" :disabled="googleBusy" :data-busy="googleBusy" @click="unlinkGoogle">{{ googleBusy ? 'Unlinking…' : 'Unlink Google' }}</button>
+            <p class="mt-0.5 truncate text-sm text-slate-500">Not linked</p>
           </div>
         </div>
 
-        <div v-if="!methods?.google && googleOk" class="mt-4">
+        <div class="mt-4">
           <p class="mb-3 text-xs text-slate-500">Link the Google account that uses {{ auth.user?.email }}, then log in with one tap. Your password keeps working too.</p>
           <GoogleSignInButton mode="link" context="use" :terms="false" @done="onLinked" />
         </div>
-        <p v-if="methods?.google && methods.password === false" class="mt-3 text-xs text-slate-500">
-          You made this account with Google, so Google is how you log in. To also log in with a password, set one on the
-          <RouterLink :to="`${auth.home}/settings/password`" class="font-medium text-brand-700">Password</RouterLink> page.
-        </p>
-        <p v-if="googleError" class="form-error mt-3" role="alert">{{ googleError }}</p>
-        <p v-if="googleSaved" class="mt-3 flex items-center gap-1.5 text-xs text-emerald-700"><CheckCircle2 class="size-3.5 shrink-0" /> {{ googleSaved }}</p>
       </div>
     </section>
+    <!-- Linked just now: the part above has gone; say so once -->
+    <p v-if="googleSaved && methods?.google" class="flex items-center gap-1.5 px-1 text-xs text-emerald-700" role="status"><CheckCircle2 class="size-3.5 shrink-0" /> {{ googleSaved }}</p>
 
     <!-- Password -->
     <section>

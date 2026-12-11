@@ -262,7 +262,7 @@ const endOpen = ref(false)
       <!-- App access given: the link to send, then the app icon once they have registered -->
       <AppInvite v-if="t.userId" :tenant-id="t.id" />
 
-      <!-- Signed tenancy agreement, with reminders before it ends -->
+      <!-- Signed tenancy agreement: a photo, for the whole stay (moved in → removed from the room) -->
       <AgreementsPanel :tenant-id="t.id" editable />
 
       <!-- Actions -->

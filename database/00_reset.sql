@@ -5,6 +5,8 @@
 drop trigger if exists on_auth_user_created on auth.users;
 
 drop table if exists
+  public.utility_payments,
+  public.utilities,
   public.platform_archives,
   public.admin_audit,
   public.move_out_requests,

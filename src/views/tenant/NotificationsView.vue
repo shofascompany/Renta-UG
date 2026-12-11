@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bell, BellOff, Copy, Share2, Trash2, X, MessageCircle, MessageSquare, Mail, Check, Clock, ArrowLeft, AlertCircle,
-  Wallet, ShieldCheck, Sparkles, Info, Wrench, Megaphone, CalendarClock, EllipsisVertical, CheckCheck,
+  Wallet, ShieldCheck, Sparkles, Info, Wrench, Megaphone, CalendarClock, EllipsisVertical, CheckCheck, Zap,
 } from '@lucide/vue'
 import { useTenant } from '@/composables/useTenant'
 import { useSelect } from '@/composables/useSelect'
@@ -82,8 +82,21 @@ const kinds = {
   welcome: { label: 'Welcome', icon: Sparkles, cls: 'k-brand', tone: 'brand' },
   maintenance: { label: 'Maintenance', icon: Wrench, cls: 'k-amber', tone: 'amber' },
   general: { label: 'Notice', icon: Megaphone, cls: 'k-brand', tone: 'brand' },
+  utility: { label: 'Utility', icon: Zap, cls: 'k-sky', tone: 'sky' },
 }
-const kind = (n) => kinds[n?.type] ?? kinds.general
+// Utilities (water, electricity…): green once a payment counts, red when it was turned down
+const UTILITY_PAID = { label: 'Utility payment', icon: Zap, cls: 'k-emerald', tone: 'emerald' }
+const UTILITY_REFUSED = { label: 'Utility payment', icon: Zap, cls: 'k-red', tone: 'red' }
+function kind(n) {
+  if (n?.type === 'utility') {
+    const title = String(n.title ?? '').toLowerCase()
+    if (title.includes('not confirmed')) return UTILITY_REFUSED
+    if (title.includes('confirmed') || title.includes('recorded')) return UTILITY_PAID
+  }
+  return kinds[n?.type] ?? kinds.general
+}
+// A utility notice opens the Utilities page: its Payments tab when it is about a payment
+const utilityLink = (n) => (/payment/i.test(n?.title ?? '') ? { path: '/tenant/utilities', query: { tab: 'payments' } } : '/tenant/utilities')
 const asText = (n) => `Renta UG · ${sender(n)}\n\n${n.body}\n\n${fullDate(n.createdAt)}`
 
 // Laptops: list on the left, the open notification in a reading pane on the right (phones: a sheet)
@@ -408,6 +421,7 @@ onBeforeUnmount(() => {
     >
       <template v-if="viewing" #actions>
         <RouterLink v-if="aboutRent(viewing)" to="/tenant/payments" class="btn-primary h-11 px-5">See my payments</RouterLink>
+        <RouterLink v-else-if="viewing.type === 'utility'" :to="utilityLink(viewing)" class="btn-primary h-11 px-5">Open utilities</RouterLink>
         <button type="button" class="btn-secondary h-11 px-4" @click="copy"><Copy class="size-4" /> Copy</button>
         <button type="button" class="btn-secondary h-11 px-4" @click="share"><Share2 class="size-4" /> Share</button>
         <button type="button" class="btn-secondary h-11 border-red-200 px-4 text-red-600! hover:bg-red-50" @click="removeFromPane"><Trash2 class="size-4" /> Delete</button>
@@ -469,6 +483,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="mode === 'view' && aboutRent(viewing)" class="px-6 pb-4"><RouterLink to="/tenant/payments" class="btn-primary h-11 w-full">See my payments</RouterLink></div>
+          <div v-else-if="mode === 'view' && viewing.type === 'utility'" class="px-6 pb-4"><RouterLink :to="utilityLink(viewing)" class="btn-primary h-11 w-full">Open utilities</RouterLink></div>
 
           <!-- Actions -->
           <div class="border-t border-slate-100 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">

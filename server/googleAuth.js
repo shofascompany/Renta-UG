@@ -5,6 +5,9 @@
 //                                                        or { status: 'link_required', email, ticket }
 //   POST /api/auth/google/link    { ticket | credential } + signed in → { ok: true, email }
 //   POST /api/auth/google/unlink                          + signed in → { ok: true }
+//   POST /api/auth/google/capture { credential }         + signed in → { email, ticket }
+//        a tenant finishing the account their landlord set up: Google gives (and has verified) their email. Nothing is
+//        saved here; the account is finished with that email and a password, then Google is linked with the ticket.
 //
 // · The Google ID token ("credential") is checked HERE, never trusted from the browser: Google's signature, expiry,
 //   issuer, audience (= GOOGLE_CLIENT_ID) and a verified email. Each token works once. It is never logged or stored
@@ -331,6 +334,27 @@ async function link(db, user, body, ctx) {
   return { ok: true, email: g.email }
 }
 
+// A tenant whose landlord gave them app access, on their first sign-in (CompleteAccountView): "Continue with Google"
+// fills in their email. Nothing is changed here. The same checks as finishing the account (admin.js
+// completeTenantAccount) and linking (link above) run now, so the person hears about a problem before typing a
+// password: the email and the Google account must not belong to another Renta account.
+async function capture(db, user, profile, body, ctx) {
+  if (!profile) throw new HttpError(401, 'Session expired. Please sign in again.')
+  assertAllowed(profile)
+  if (profile.role !== 'tenant' || !profile.must_change_password) throw new HttpError(400, 'Your account is already set up.')
+  const g = await ctx.verify(body?.credential)
+  await useTokenOnce(db, body.credential, g.exp)
+  const owner = await profileByEmail(db, g.email)
+  if (owner && owner.id !== user.id) {
+    throw new HttpError(409, `${g.email} is already used by another Renta account. Choose a different Google account, or type another email.`)
+  }
+  const bySub = await identityBySub(db, g.sub)
+  if (bySub && bySub.user_id !== user.id) {
+    throw new HttpError(409, 'This Google account is already linked to another Renta account. Choose a different one, or type your email.')
+  }
+  return { email: g.email, ticket: makeTicket(g, ctx.secret) }
+}
+
 async function unlink(db, user) {
   const { data: methods, error } = await db.rpc('sign_in_methods', { p_user: user.id })
   check(error)
@@ -359,10 +383,11 @@ export async function googleAuth(db, step, req) {
       await rateLimit(db, req.ip)
       return await signIn(db, req.body, ctx)
     }
-    if (step === 'link' || step === 'unlink') {
-      const { user } = await requireUserProfile(db, req.authorization)
+    if (step === 'link' || step === 'unlink' || step === 'capture') {
+      const { user, profile } = await requireUserProfile(db, req.authorization)
       if (step === 'unlink') return await unlink(db, user)
       await rateLimit(db, req.ip)
+      if (step === 'capture') return await capture(db, user, profile, req.body, ctx)
       return await link(db, user, req.body, ctx)
     }
     throw new HttpError(404, 'Not found')

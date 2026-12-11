@@ -98,7 +98,8 @@ export function startSmsAndReminders(db, env = process.env) {
   setInterval(tick, 30_000)
 }
 
-// Tenancy agreements ending soon: reminders to the landlord and the tenant (database/65, each sent once)
+// Tenancy agreements ending soon: reminders to the landlord and the tenant (database/65, each sent once).
+// Since database/77 agreements have no typed end date (they run for the whole stay), so this sends nothing.
 export async function sendAgreementReminders(db) {
   if (!db) return 0
   const { data, error } = await db.rpc('agreement_reminders')

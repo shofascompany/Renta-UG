@@ -172,10 +172,10 @@ const greeting = (() => {
             <RankBars :rows="p.byLandlord.value" :format="formatUGX" :limit="5" />
           </Panel>
           <Panel title="How tenants pay" subtitle="All payments received">
-            <div class="space-y-3">
-              <div v-for="(c, i) in p.channels.value" :key="c.label" class="rounded-2xl bg-slate-50 p-4">
+            <div class="viz space-y-3">
+              <div v-for="c in p.channels.value" :key="c.label" class="rounded-2xl bg-slate-50 p-4">
                 <p class="flex items-center gap-2 text-sm font-medium text-slate-700">
-                  <span class="size-2.5 rounded-sm" :style="{ background: i ? 'var(--series-2)' : 'var(--series-1)' }" /> {{ c.label }}
+                  <span class="size-2.5 rounded-sm" :style="{ background: c.color }" /> {{ c.label }}
                   <span class="ml-auto text-xs text-slate-500">{{ c.share }}%</span>
                 </p>
                 <p class="mt-1.5 text-lg font-bold text-slate-900 tabular-nums">{{ formatUGX(c.value) }}</p>

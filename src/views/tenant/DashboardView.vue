@@ -4,10 +4,12 @@ import { useRouter } from 'vue-router'
 import { payRoute } from '@/lib/payRoute'
 import {
   Wallet, CalendarClock, MapPin, ArrowUpRight, Receipt, AlertCircle, Phone, Mail, MessageCircle, Zap, ShieldCheck,
-  Clock, Banknote, ArrowDownLeft, Smartphone,
+  Clock, Banknote, ArrowDownLeft, Smartphone, BadgeCheck, ImageDown, Loader2, Landmark,
 } from '@lucide/vue'
 import ListRow from '@/components/admin/ListRow.vue'
 import { useTenant } from '@/composables/useTenant'
+import { useReceiptDownload } from '@/composables/useReceiptDownload'
+import { paymentOf } from '@/utils/paymentGroups'
 import { formatUGX, formatDate, formatPeriod, timeLeft } from '@/utils/format'
 import { rentDaysLeft } from '@/lib/now'
 import PushPrompt from '@/components/PushPrompt.vue'
@@ -31,16 +33,42 @@ const lastPayment = computed(() =>
 )
 const totalPaid = computed(() => payments.value.reduce((s, p) => s + p.amountPaid, 0))
 
+// ── New receipt: the landlord confirmed a payment → a card under the rent account asks to download its receipt.
+// Only the latest payment, and only until its receipt is downloaded (from here or from Payments; database/77).
+const { saving, savePayment } = useReceiptDownload()
+const periodOfCharge = (id) => rental.paymentById(id)?.period ?? ''
+const when = (r) => Date.parse(r.createdAt ?? r.receivedAt ?? '') || 0
+const newReceipt = computed(() => {
+  const list = tenant.value ? rental.receiptsByTenant.get(tenant.value.id) ?? [] : []
+  if (!list.length) return null
+  const latest = list.reduce((best, r) => (when(r) > when(best) ? r : best), list[0])
+  if (latest.tenantSavedAt !== null) return null // downloaded already (undefined: the database update is not run yet)
+  const g = paymentOf(rental.payment_receipts, latest.id, periodOfCharge)
+  if (!g) return null
+  const months = [...new Set(g.receipts.map((r) => periodOfCharge(r.paymentId)).filter(Boolean))].sort()
+  return { ...g, months }
+})
+const receiptError = ref('')
+async function downloadNewReceipt() {
+  receiptError.value = ''
+  if (!newReceipt.value) return
+  try {
+    await savePayment(newReceipt.value)
+  } catch (e) {
+    receiptError.value = `Could not save the receipt: ${e.message}`
+  }
+}
+
 // Rows: latest paid months and cash vs mobile money
 const isCash = (p) => /cash/i.test(p.method ?? '')
 const recentPaid = computed(() =>
   payments.value.filter((p) => p.paidAt && p.amountPaid).sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt))).slice(0, 4),
 )
 const payWays = computed(() => {
-  const ways = { 'Mobile money': { label: 'Mobile money', count: 0, total: 0 }, Cash: { label: 'Cash', count: 0, total: 0 } }
+  const ways = { 'Mobile money': { label: 'Mobile money', count: 0, total: 0 }, Bank: { label: 'Bank', count: 0, total: 0 }, Cash: { label: 'Cash', count: 0, total: 0 } }
   for (const p of payments.value) {
     if (!p.paidAt || !p.amountPaid) continue
-    const w = ways[isCash(p) ? 'Cash' : 'Mobile money']
+    const w = ways[isCash(p) ? 'Cash' : /bank/i.test(p.method ?? '') ? 'Bank' : 'Mobile money']
     w.count += 1
     w.total += p.amountPaid
   }
@@ -259,6 +287,27 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
           </RouterLink>
         </div>
       </div>
+    </section>
+
+    <!-- Payment confirmed: download its receipt (goes once it is downloaded) -->
+    <section v-if="newReceipt" class="rise receipt-card mt-4 rounded-2xl p-4 sm:p-5" style="--d: 90ms" role="status" data-new-receipt>
+      <div class="flex items-start gap-3.5">
+        <span class="receipt-ico flex size-11 shrink-0 items-center justify-center rounded-xl"><BadgeCheck class="size-6" /></span>
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-semibold tracking-[0.12em] text-emerald-700 uppercase">Payment confirmed</p>
+          <p class="mt-0.5 text-[15px] font-semibold text-slate-900">
+            {{ formatUGX(newReceipt.total) }} received<template v-if="newReceipt.at"> on {{ formatDate(newReceipt.at) }}</template>
+          </p>
+          <p class="mt-0.5 text-sm text-slate-600">
+            {{ rental.owner?.full_name || 'Your landlord' }} confirmed your payment<template v-if="newReceipt.months.length"> for {{ newReceipt.months.map(formatPeriod).join(', ') }}</template>. Download your receipt and keep it.
+          </p>
+        </div>
+      </div>
+      <button type="button" class="receipt-btn mt-4 h-12 w-full rounded-xl text-[15px] font-semibold" :data-busy="saving === newReceipt.id" :disabled="Boolean(saving)" @click="downloadNewReceipt">
+        <Loader2 v-if="saving === newReceipt.id" class="size-4.5 animate-spin" /><ImageDown v-else class="size-4.5" />
+        {{ saving === newReceipt.id ? 'Saving…' : 'Download receipt' }}
+      </button>
+      <p v-if="receiptError" class="form-error mt-2" role="alert">{{ receiptError }}</p>
     </section>
 
     <!-- Animated sentences: words only -->
@@ -522,8 +571,9 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
           <ul class="divide-y divide-slate-100">
             <ListRow v-for="m in payWays" :key="m.label" to="/tenant/payments" :title="m.label" :subtitle="`${m.count} payment${m.count === 1 ? '' : 's'}`" :value="formatUGX(m.total)">
               <template #icon>
-                <span class="icon-tile" :class="m.label === 'Cash' ? 'tile-amber' : 'tile-teal'">
+                <span class="icon-tile" :class="m.label === 'Cash' ? 'tile-amber' : m.label === 'Bank' ? 'tile-sky' : 'tile-teal'">
                   <Banknote v-if="m.label === 'Cash'" class="size-[1.3rem]" />
+                  <Landmark v-else-if="m.label === 'Bank'" class="size-[1.3rem]" />
                   <Smartphone v-else class="size-[1.3rem]" />
                 </span>
               </template>
@@ -668,6 +718,28 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
 .tile-warn {
   background: linear-gradient(160deg, var(--color-amber-50) 0%, var(--color-white) 60%);
 }
+
+/* Payment confirmed: the receipt card under the rent account */
+.receipt-card {
+  background: linear-gradient(160deg, var(--color-emerald-50) 0%, var(--color-white) 75%);
+  box-shadow: inset 0 0 0 1px var(--color-emerald-200), 0 14px 30px -22px rgb(5 150 105 / 0.55);
+}
+.receipt-ico { --color-white: #fff; color: #fff; background: linear-gradient(140deg, #34d399, #059669); box-shadow: 0 8px 18px -10px rgb(5 150 105 / 0.8); }
+.receipt-btn {
+  --color-white: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: #fff;
+  background: linear-gradient(135deg, #10b981, #047857);
+  box-shadow: 0 10px 22px -14px rgb(4 120 87 / 0.9);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.receipt-btn:hover { filter: brightness(1.05); }
+.receipt-btn:active { transform: scale(0.98); }
+.receipt-btn:disabled { opacity: 0.75; }
+html.dark .receipt-card { background: #000000; box-shadow: inset 0 0 0 1px rgb(52 211 153 / 0.45); }
 
 /* Greeting: name in brand gradient */
 .name-gradient {

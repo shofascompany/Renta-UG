@@ -8,6 +8,8 @@ import { googleAvailable, googleButtonShown, prepareGoogle, releaseGoogle } from
 // result before anyone is signed in.
 //   mode 'signin' → signs in / creates the account. Emits 'done' ({ status }) or 'link-required' ({ email }).
 //   mode 'link'   → Settings: links Google to the signed-in account. Emits 'done' ({ email }).
+//   mode 'capture' → a tenant finishing the account their landlord set up: gives their Google email. Emits 'done'
+//                   ({ email }); Google is linked when the account is finished (auth.completeTenantAccount).
 // Closing Google's popup changes nothing: the button simply stays.
 // Not set up yet (no VITE_GOOGLE_CLIENT_ID): a placeholder in Google's style that says so when tapped.
 // In the store app (Capacitor) there is no Google button at all: Google refuses sign-in there.
@@ -30,7 +32,7 @@ const state = ref(available ? 'loading' : 'off') // loading | ready | unavailabl
 const busy = ref(false)
 const error = ref('')
 const notOn = ref(false) // the placeholder was tapped
-const busyText = computed(() => (props.mode === 'link' ? 'Linking Google…' : 'Signing you in with Google…'))
+const busyText = computed(() => ({ link: 'Linking Google…', capture: 'Getting your Google email…' })[props.mode] ?? 'Signing you in with Google…')
 
 // Google's button has a fixed width (200–400 px). Alone it fills its space; with a button beside it, half the row.
 // Google's frame reaches 10 px past each side of its button (room for its focus ring), so the gap is 10 px: the frame
@@ -81,6 +83,8 @@ async function onCredential(credential) {
   try {
     if (props.mode === 'link') {
       emit('done', await auth.linkGoogle(credential))
+    } else if (props.mode === 'capture') {
+      emit('done', await auth.googleCapture(credential))
     } else {
       const res = await auth.googleSignIn(credential)
       if (res.status === 'link_required') emit('link-required', { email: res.email })

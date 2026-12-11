@@ -3,12 +3,15 @@ import { computed, ref } from 'vue'
 import {
   CheckCircle2, Banknote, X, Search, FileDown, EllipsisVertical, CalendarDays, Check, ChevronDown, ChevronLeft,
   AlertCircle, Clock, CircleCheck, History, HandCoins, ChevronRight, Smartphone, TrendingDown, Wallet,
-  ArrowUpDown, ArrowDownAZ, ArrowUpZA, CalendarClock,
+  ArrowUpDown, ArrowDownAZ, ArrowUpZA, CalendarClock, ImageDown, Loader2,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
+import { useAuthStore } from '@/stores/auth'
 import { useFilter } from '@/composables/useFilter'
 import { searcher } from '@/lib/search'
-import { useRentAnalytics, longMonth, downloadCSV } from '@/composables/useRentAnalytics'
+import { useRentAnalytics, longMonth } from '@/composables/useRentAnalytics'
+import { useReceiptDownload } from '@/composables/useReceiptDownload'
+import { downloadPDF, landlordOf } from '@/lib/pdfReport'
 import { formatUGX, formatDate, formatPeriod, dayOf } from '@/utils/format'
 import { paymentKey, paymentOf } from '@/utils/paymentGroups'
 import { NETWORKS } from '@/lib/networks'
@@ -26,7 +29,7 @@ const rental = useRentalStore()
 const a = useRentAnalytics()
 const status = useFilter('status', 'all', ['all', 'pending', 'overdue', 'paid'])
 const query = useFilter('q', '')
-const month = useFilter('month', '') // '' = all months
+const month = useFilter('month', '', (v) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v)) // '' = all months; ?month=2026-11 (the monthly reminder, database/78)
 const flash = ref('')
 
 const tenantName = (id) => rental.tenantById(id)?.name ?? 'Former tenant'
@@ -139,6 +142,9 @@ const allPayItems = computed(() => {
       kind: 'pay', id: `pay-${g.key}`, tenantId: g.tenantId, propertyId: first?.propertyId, total: g.total, at: g.at, method: g.method, reference: g.reference,
       periods: g.receipts.map((x) => periodOfCharge(x.paymentId)).filter(Boolean).sort(),
       to: { path: `/landlord/payments/${g.receipts[0].paymentId}`, query: { receipt: g.id } },
+      receiptId: g.id,
+      // A new payment whose receipt the landlord has not downloaded yet: a one-time download button (database/77)
+      fresh: g.receipts.some((x) => x.landlordSavedAt === null),
     }
   })
   const receipted = new Set(rental.payment_receipts.map((r) => r.paymentId))
@@ -185,20 +191,57 @@ const statusText = { paid: 'Paid', pending: 'Due', overdue: 'Overdue' }
 const STATUS = [['all', 'All'], ['pending', 'Due'], ['overdue', 'Overdue'], ['paid', 'Paid']]
 const statusPill = { paid: 'bg-emerald-50 text-emerald-700', pending: 'bg-amber-50 text-amber-700', overdue: 'bg-red-50 text-red-700' }
 
-function exportCSV() {
-  downloadCSV(`renta-payments-${new Date().toLocaleDateString('en-CA')}.csv`, [
-    { label: 'Month', value: (p) => formatPeriod(p.period) },
-    { label: 'Tenant', value: (p) => tenantName(p.tenantId) },
-    { label: 'House', value: (p) => houseName(p.propertyId) },
-    { label: 'Rent (UGX)', value: (p) => p.amount },
-    { label: 'Paid (UGX)', value: (p) => p.amountPaid },
-    { label: 'Balance (UGX)', value: (p) => p.balance },
-    { label: 'Due date', value: (p) => p.dueDate },
-    { label: 'Paid on', value: (p) => (p.paidAt ? formatDate(p.paidAt) : '') },
-    { label: 'Method', value: (p) => p.method ?? '' },
-    { label: 'Reference', value: (p) => p.reference ?? '' },
-    { label: 'Status', value: (p) => statusText[p.status] },
-  ], list.value)
+// ── Download the list (PDF) ──
+const auth = useAuthStore()
+const listBusy = ref(false)
+const listError = ref('')
+async function exportPDF() {
+  if (listBusy.value) return
+  listBusy.value = true
+  listError.value = ''
+  const rows = list.value
+  const sum = (f) => rows.reduce((s, p) => s + (Number(f(p)) || 0), 0).toLocaleString('en-US')
+  const shown = [month.value ? longMonth(month.value) : 'All months', status.value === 'all' ? '' : statusText[status.value], query.value.trim() && `search "${query.value.trim()}"`]
+  try {
+    await downloadPDF(`renta-payments-${new Date().toLocaleDateString('en-CA')}.pdf`, {
+      title: 'Rent charges and payments',
+      subtitle: `${shown.filter(Boolean).join(' · ')} · ${rows.length} rent charge${rows.length === 1 ? '' : 's'}`,
+      landlord: landlordOf(auth),
+      columns: [
+        { label: 'Month', value: (p) => formatPeriod(p.period) },
+        { label: 'Tenant', value: (p) => tenantName(p.tenantId) },
+        { label: 'House', value: (p) => houseName(p.propertyId) },
+        { label: 'Rent (UGX)', value: (p) => p.amount },
+        { label: 'Paid (UGX)', value: (p) => p.amountPaid },
+        { label: 'Balance (UGX)', value: (p) => p.balance },
+        { label: 'Due date', value: (p) => formatDate(p.dueDate) },
+        { label: 'Paid on', value: (p) => (p.paidAt ? formatDate(p.paidAt) : '') },
+        { label: 'Method', value: (p) => p.method ?? '' },
+        { label: 'Reference', value: (p) => p.reference ?? '' },
+        { label: 'Status', value: (p) => statusText[p.status] },
+      ],
+      rows,
+      totals: ['Total', '', '', sum((p) => p.amount), sum((p) => p.amountPaid), sum((p) => p.balance), '', '', '', '', ''],
+    })
+  } catch (e) {
+    listError.value = `Could not make the PDF: ${e.message}`
+  } finally {
+    listBusy.value = false
+  }
+}
+
+// ── A new payment's receipt: one tap in the list, then the button goes (the payment's page always has it) ──
+const { saving, savePayment } = useReceiptDownload()
+const receiptError = ref('')
+async function downloadOnce(p) {
+  receiptError.value = ''
+  const g = paymentOf(rental.payment_receipts, p.receiptId, periodOfCharge)
+  if (!g) return
+  try {
+    await savePayment(g)
+  } catch (e) {
+    receiptError.value = `Could not save the receipt: ${e.message}`
+  }
 }
 </script>
 
@@ -333,9 +376,9 @@ function exportCSV() {
                 <span class="flex-1 text-left">Sort by<span class="menu-sub">{{ sortNow.label }}</span></span>
                 <ChevronRight class="size-4 shrink-0 text-slate-400" />
               </button>
-              <button type="button" class="menu-item" :disabled="!ordered.length" @click="exportCSV(); close()">
+              <button type="button" class="menu-item" :disabled="!list.length || listBusy" @click="exportPDF(); close()">
                 <span class="menu-ico bg-emerald-50 text-emerald-700"><FileDown class="size-4" /></span>
-                <span class="flex-1 text-left">Download list<span class="menu-sub">Excel / CSV file</span></span>
+                <span class="flex-1 text-left">Download list<span class="menu-sub">PDF file</span></span>
               </button>
               <button type="button" class="menu-item" @click="cashHistoryOpen = true; close()">
                 <span class="menu-ico bg-amber-50 text-amber-700"><History class="size-4" /></span>
@@ -385,6 +428,8 @@ function exportCSV() {
       </div>
       <p v-if="status === 'pending' && counts.pending" class="mt-2 px-1 text-xs text-slate-500">{{ formatUGX(owedIn('pending')) }} due, not yet late.</p>
       <p v-if="status === 'overdue' && counts.overdue" class="mt-2 px-1 text-xs font-medium text-red-600">{{ formatUGX(owedIn('overdue')) }} overdue.</p>
+      <p v-if="listError" class="form-error mt-2" role="alert">{{ listError }}</p>
+      <p v-if="receiptError" class="form-error mt-2" role="alert">{{ receiptError }}</p>
       <p v-if="ordered.length" class="mt-2 flex items-center gap-1.5 px-1 text-xs text-slate-500" data-sorted>
         <component :is="sortNow.icon" class="size-3.5" /> {{ SORTED[sort] }}
         <button v-if="sort !== 'date'" type="button" class="ml-1 font-semibold text-brand-700" @click="sort = 'date'">Back to date of payment</button>
@@ -398,9 +443,9 @@ function exportCSV() {
         </div>
         <div class="sheet">
           <ul class="divide-y divide-slate-100">
-            <li v-for="p in g.rows" :key="p.id">
+            <li v-for="p in g.rows" :key="p.id" class="flex items-center">
               <!-- One whole payment -->
-              <RouterLink v-if="p.kind === 'pay'" :to="p.to" class="group flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-5" data-pay>
+              <RouterLink v-if="p.kind === 'pay'" :to="p.to" class="group flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-5" :class="p.fresh && '!pr-2'" data-pay>
                 <span class="relative shrink-0">
                   <span class="icon-disc disc-emerald rounded-full text-xs font-bold">{{ initials(tenantName(p.tenantId)) }}</span>
                   <span class="absolute -right-0.5 -bottom-0.5 flex size-4.5 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-white"><Check class="size-3 text-white" stroke-width="3" /></span>
@@ -411,9 +456,25 @@ function exportCSV() {
                   <p class="truncate text-xs text-slate-500"><span class="font-medium text-slate-700">{{ tenantName(p.tenantId) }}</span> · {{ monthsText(p.periods) }}<template v-if="p.method"> · {{ p.method }}</template></p>
                 </div>
                 <span class="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">{{ p.periods.length > 1 ? `${p.periods.length} months` : '1 month' }}</span>
-                <ChevronRight class="hidden size-4 shrink-0 text-slate-300 group-hover:text-slate-500 sm:block" />
+                <ChevronRight v-if="!p.fresh" class="hidden size-4 shrink-0 text-slate-300 group-hover:text-slate-500 sm:block" />
               </RouterLink>
-              <RouterLink v-else :to="{ path: `/landlord/payments/${p.id}`, query: { only: 'month' } }" class="group flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-5" data-charge>
+              <!-- New payment, confirmed: download its receipt here once (then this button goes) -->
+              <button
+                v-if="p.kind === 'pay' && p.fresh"
+                type="button"
+                class="rc-once mr-3 sm:mr-4"
+                :disabled="Boolean(saving)"
+                :data-busy="saving === p.receiptId"
+                :aria-label="`Download the receipt for ${formatUGX(p.total)} from ${tenantName(p.tenantId)}`"
+                title="Download receipt"
+                data-receipt-once
+                @click="downloadOnce(p)"
+              >
+                <Loader2 v-if="saving === p.receiptId" class="size-[1.1rem] animate-spin" />
+                <ImageDown v-else class="size-[1.1rem]" />
+              </button>
+              <!-- A rent month (not paid, or split into months) -->
+              <RouterLink v-if="p.kind !== 'pay'" :to="{ path: `/landlord/payments/${p.id}`, query: { only: 'month' } }" class="group flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-5" data-charge>
                 <span class="relative shrink-0">
                   <span class="icon-disc rounded-full text-xs font-bold" :class="p.status === 'paid' ? 'disc-emerald' : p.status === 'overdue' ? 'disc-red' : 'disc-amber'">{{ initials(tenantName(p.tenantId)) }}</span>
                   <span class="absolute -right-0.5 -bottom-0.5 flex size-4.5 items-center justify-center rounded-full ring-2 ring-white" :class="p.status === 'paid' ? 'bg-emerald-500' : p.status === 'overdue' ? 'bg-red-500' : 'bg-amber-500'">
@@ -486,6 +547,30 @@ function exportCSV() {
   justify-content: center;
   border-radius: 0.8rem;
 }
+/* One-time "download receipt" on a new payment: green, with a soft pulse so it is noticed */
+.rc-once {
+  --color-white: #fff;
+  position: relative;
+  display: flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.9rem;
+  color: #fff;
+  background: linear-gradient(140deg, #34d399, #059669);
+  box-shadow: 0 8px 18px -10px rgb(5 150 105 / 0.8);
+  animation: rc-pulse 2.2s ease-out infinite;
+  transition: transform 0.12s ease;
+}
+.rc-once:active { transform: scale(0.94); }
+.rc-once:disabled { opacity: 0.7; }
+@keyframes rc-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(16 185 129 / 0.45), 0 8px 18px -10px rgb(5 150 105 / 0.8); }
+  70%, 100% { box-shadow: 0 0 0 9px rgb(16 185 129 / 0), 0 8px 18px -10px rgb(5 150 105 / 0.8); }
+}
+@media (prefers-reduced-motion: reduce) { .rc-once { animation: none; } }
 /* Date (and month) headings: scroll away with their payments */
 .sec-head {
   margin-left: -0.25rem;

@@ -8,6 +8,13 @@ import * as webpush from 'web-push'
 const EVERY_MS = 10_000
 const TAGS = { reminder: 'lease-reminder', rent_due: 'rent-due', status: 'rent-status' }
 const TO_PAYMENTS = new Set(['payment', 'rent_due', 'status'])
+// Utilities (water, electricity…): a payment opens the Payments tab of the Utilities page, anything else the list
+const utilityUrl = (n) => (/payment/i.test(n.title ?? '') ? '/tenant/utilities?tab=payments' : '/tenant/utilities')
+const tenantUrl = (n) =>
+  TO_PAYMENTS.has(n.type) ? '/tenant/payments'
+    : n.type === 'utility' ? utilityUrl(n)
+      : n.type === 'security' ? '/tenant/settings/password'
+        : '/tenant/notifications'
 
 // Every phone notification is titled "Renta UG"; the stored title is the sender line
 // ("From John Mukasa (Landlord)", "Rent reminder", …) and leads the message.
@@ -34,7 +41,7 @@ export async function sendPendingPush(db, env = process.env) {
     await deliver(db, t.user_id, {
       ...brand(n),
       tag: TAGS[n.type] ?? n.id, // repeat reminders replace the older one instead of stacking
-      url: TO_PAYMENTS.has(n.type) ? '/tenant/payments' : n.type === 'security' ? '/tenant/settings/password' : '/tenant/notifications',
+      url: tenantUrl(n),
     })
     sent++
   }

@@ -296,6 +296,58 @@ test('google: one Google account can not be linked to two Renta accounts', async
   await assert.rejects(call(db, 'link', { body: { credential: sign(claims()) }, authorization: db.signInAs('a') }), { status: 409 })
 })
 
+// ── A tenant finishing the account their landlord set up: "Continue with Google" gives the email ──
+const STAND_IN = 'tenant-t1@phone-signin.example.com'
+
+test('google: a tenant finishing their account gets their Google email; nothing changes until it is finished', async () => {
+  const db = fakeDb({ profiles: [{ id: 'mia', email: STAND_IN, must_change_password: true }] })
+  const authorization = db.signInAs('mia')
+  const res = await call(db, 'capture', { body: { credential: sign(claims()) }, authorization })
+  assert.equal(res.email, 'amina.nakato@gmail.com')
+  assert.equal(typeof res.ticket, 'string')
+  assert.equal(db.tables.google_identities.length, 0) // not linked yet
+  assert.equal(db.created.length, 0)
+  assert.equal(db.tables.profiles[0].email, STAND_IN) // nothing saved
+
+  // Finished with that email and a password (admin.js completeTenantAccount), then Google is linked with the ticket
+  Object.assign(db.tables.profiles[0], { email: 'amina.nakato@gmail.com', must_change_password: false })
+  assert.equal((await call(db, 'link', { body: { ticket: res.ticket }, authorization })).ok, true)
+  assert.equal(db.tables.google_identities[0].user_id, 'mia')
+  // From then on, Continue with Google goes straight into that account
+  const next = await call(db, 'sign-in', { body: { credential: sign(claims()) } })
+  assert.equal(next.status, 'signed_in')
+  assert.equal(next.tokenHash, 'magiclink:amina.nakato@gmail.com')
+})
+
+test('google: the ticket from that step links only the account finished with the same email', async () => {
+  const db = fakeDb({ profiles: [{ id: 'mia', email: STAND_IN, must_change_password: true }] })
+  const authorization = db.signInAs('mia')
+  const { ticket } = await call(db, 'capture', { body: { credential: sign(claims()) }, authorization })
+  Object.assign(db.tables.profiles[0], { email: 'typed.another@gmail.com', must_change_password: false }) // typed a different one
+  await assert.rejects(call(db, 'link', { body: { ticket }, authorization }), { status: 403 })
+  assert.equal(db.tables.google_identities.length, 0)
+})
+
+test('google: that step refuses an email or Google account of someone else, finished accounts, and strangers', async () => {
+  const me = { id: 'mia', email: STAND_IN, must_change_password: true }
+  const taken = fakeDb({ profiles: [me, { id: 'amina', email: 'amina.nakato@gmail.com' }] })
+  await assert.rejects(call(taken, 'capture', { body: { credential: sign(claims()) }, authorization: taken.signInAs('mia') }), { status: 409 })
+
+  const linkedElsewhere = fakeDb({
+    profiles: [me, { id: 'b', email: 'other@gmail.com' }],
+    identities: [{ user_id: 'b', google_sub: '1098765432101234567', google_email: 'other@gmail.com' }],
+  })
+  await assert.rejects(call(linkedElsewhere, 'capture', { body: { credential: sign(claims()) }, authorization: linkedElsewhere.signInAs('mia') }), { status: 409 })
+
+  const finished = fakeDb({ profiles: [{ id: 'mia', email: 'mia@gmail.com' }] })
+  await assert.rejects(call(finished, 'capture', { body: { credential: sign(claims()) }, authorization: finished.signInAs('mia') }), { status: 400 })
+  const landlord = fakeDb({ profiles: [{ ...me, role: 'landlord' }] })
+  await assert.rejects(call(landlord, 'capture', { body: { credential: sign(claims()) }, authorization: landlord.signInAs('mia') }), { status: 400 })
+
+  await assert.rejects(call(fakeDb(), 'capture', { body: { credential: sign(claims()) } }), { status: 401 }) // not signed in
+  for (const db of [taken, linkedElsewhere, finished, landlord]) assert.equal(db.tables.google_identities.length, db === linkedElsewhere ? 1 : 0)
+})
+
 test('google: unlinking needs a password on the account, so nobody is locked out', async () => {
   const id = { user_id: 'g', google_sub: '1098765432101234567', google_email: 'amina.nakato@gmail.com' }
   const googleOnly = fakeDb({ profiles: [{ id: 'g', email: 'amina.nakato@gmail.com' }], identities: [id] })

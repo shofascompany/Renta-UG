@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Bell, Info, LogOut, FileText, LifeBuoy } from '@lucide/vue'
+import { Bell, Info, LogOut, FileText, LifeBuoy, ScrollText } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
+import { useTenant } from '@/composables/useTenant'
 import { pushStatus } from '@/lib/push'
 import { useSignOut } from '@/composables/useSignOut'
 import BaseModal from '@/components/BaseModal.vue'
@@ -21,8 +22,23 @@ const pushLabel = computed(
   () => ({ on: 'On', off: 'Off', denied: 'Blocked', 'needs-install': 'Needs Home Screen', unsupported: 'Not available' })[push.value] ?? '',
 )
 
+// Tenants: their signed tenancy agreement, uploaded by the landlord (its own page)
+const { rental, tenant } = useTenant()
+const agreementValue = computed(() => {
+  if (!rental.loaded || !tenant.value) return ''
+  return rental.tenant_agreements.some((a) => a.tenantId === tenant.value.id) ? 'Added' : 'Not yet'
+})
+
 // The original options; only the look is new. Account details + Change password open from the profile card.
 const groups = computed(() => [
+  ...(auth.isTenant
+    ? [
+        {
+          title: 'Your home',
+          items: [{ to: 'agreement', icon: ScrollText, tile: 'tile-violet', label: 'Tenancy agreement', hint: 'See the signed agreement your landlord uploaded', value: agreementValue.value }],
+        },
+      ]
+    : []),
   {
     title: 'Preferences',
     items: [{ to: 'notifications', icon: Bell, tile: 'tile-amber', label: 'Notifications', hint: 'Alerts on this phone or computer', value: pushLabel.value }],
@@ -66,7 +82,7 @@ async function doSignOut() {
       <span class="avatar flex size-14 shrink-0 items-center justify-center rounded-2xl text-lg font-bold text-white">{{ initials }}</span>
       <div class="min-w-0 flex-1">
         <p class="truncate text-base font-semibold text-slate-900">{{ auth.user?.name }}</p>
-        <p class="truncate text-sm text-slate-500">{{ auth.user?.email }}</p>
+        <p class="truncate text-sm text-slate-500">{{ auth.user?.email || auth.profile?.phone }}</p>
         <span class="mt-1.5 inline-flex rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700">{{ roleLabel }}</span>
       </div>
     </RouterLink>

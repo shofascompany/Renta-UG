@@ -382,6 +382,7 @@ html.dark .bg-slate-900\/45 { background-color: rgb(0 0 0 / 0.7); }
   --series-2: #eb6834; /* orange */
   --series-3: #1baf7a; /* aqua */
   --series-4: #eda100; /* yellow */
+  --series-5: #9257cf; /* violet ("Other") */
   --series-track: #cde2fb; /* lighter step of series-1 (expected / ghost) */
   --seq-1: #86b6ef; /* ordinal blue ramp, light → dark */
   --seq-2: #5598e7;
@@ -397,6 +398,7 @@ html.dark .viz {
   --series-2: #d95926;
   --series-3: #199e70;
   --series-4: #c98500;
+  --series-5: #a173e0;
   --series-track: #1c3557;
   --seq-1: #184f95;
   --seq-2: #256abf;
@@ -541,6 +543,14 @@ html.dark .viz {
 .tile-amber { background: linear-gradient(140deg, #fbbf24 0%, #d97706 100%); --tile-shadow: rgb(217 119 6 / 0.7); }
 .tile-violet { background: linear-gradient(140deg, #a78bfa 0%, #6d28d9 100%); --tile-shadow: rgb(109 40 217 / 0.7); }
 .tile-slate { background: linear-gradient(140deg, #cbd5e1 0%, #64748b 100%); --tile-shadow: rgb(71 85 105 / 0.55); }
+/* More tones for utilities (lib/utilities.js) */
+.tile-emerald { background: linear-gradient(140deg, #34d399 0%, #047857 100%); --tile-shadow: rgb(4 120 87 / 0.7); }
+.tile-indigo { background: linear-gradient(140deg, #818cf8 0%, #4338ca 100%); --tile-shadow: rgb(67 56 202 / 0.7); }
+.tile-red { background: linear-gradient(140deg, #f87171 0%, #b91c1c 100%); --tile-shadow: rgb(185 28 28 / 0.7); }
+.tile-orange { background: linear-gradient(140deg, #fb923c 0%, #c2410c 100%); --tile-shadow: rgb(194 65 12 / 0.7); }
+.tile-rose { background: linear-gradient(140deg, #fb7185 0%, #be123c 100%); --tile-shadow: rgb(190 18 60 / 0.7); }
+.tile-lime { background: linear-gradient(140deg, #a3e635 0%, #4d7c0f 100%); --tile-shadow: rgb(77 124 15 / 0.7); }
+.tile-stone { background: linear-gradient(140deg, #d6d3d1 0%, #78716c 100%); --tile-shadow: rgb(87 83 78 / 0.6); }
 
 /* Tinted gradient tile */
 .tile-glow {

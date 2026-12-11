@@ -2,7 +2,7 @@
   "packageId": "ug.renta.app",
   "host": "rentaug.store",
   "name": "Renta UG",
-  "launcherName": "Renta",
+  "launcherName": "Renta UG",
   "display": "standalone",
   "orientation": "portrait",
   "themeColor": "#0f766e",

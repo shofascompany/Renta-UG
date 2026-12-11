@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- TEMPORARY test page: the utilities pages with made-up data, no database (deleted after the check) -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body class="bg-slate-50">
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h } from 'vue'
+      import { createPinia } from 'pinia'
+      import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
+      import '/src/assets/main.css'
+      import { useAuthStore } from '/src/stores/auth.js'
+      import { useRentalStore } from '/src/stores/rental.js'
+
+      const qs = new URLSearchParams(location.search)
+      const as = qs.get('as') ?? 'landlord'
+      if (qs.get('dark')) document.documentElement.classList.add('dark')
+
+      const Blank = { render: () => h('p', { id: 'blank' }, 'other page') }
+      const router = createRouter({
+        history: createWebHashHistory(),
+        routes: [
+          { path: '/landlord/utilities/payment/:id', component: () => import('/src/views/UtilityPaymentView.vue'), props: true },
+          { path: '/tenant/utilities/payment/:id', component: () => import('/src/views/UtilityPaymentView.vue'), props: true },
+          { path: '/admin2026/utilities/payment/:id', component: () => import('/src/views/UtilityPaymentView.vue'), props: true },
+          { path: '/landlord', component: () => import('/src/views/landlord/DashboardView.vue') },
+          { path: '/landlord/utilities', component: () => import('/src/views/landlord/UtilitiesView.vue') },
+          { path: '/landlord/reports', component: () => import('/src/views/landlord/ReportsView.vue') },
+          { path: '/landlord/utilities/:id', component: () => import('/src/views/landlord/UtilityDetailView.vue'), props: true },
+          { path: '/tenant/utilities', component: () => import('/src/views/tenant/UtilitiesView.vue') },
+          { path: '/tenant/utilities/:id', component: () => import('/src/views/tenant/UtilityDetailView.vue'), props: true },
+          { path: '/tenant/utilities/:id/pay', component: () => import('/src/views/tenant/UtilityPayView.vue'), props: true },
+          { path: '/tenant/notifications', component: () => import('/src/views/tenant/NotificationsView.vue') },
+          { path: '/admin2026/utilities', component: () => import('/src/views/super/UtilitiesView.vue') },
+          { path: '/admin2026/utilities/:landlordId', component: () => import('/src/views/super/LandlordUtilitiesView.vue'), props: true },
+          { path: '/admin2026/utilities/:landlordId/:id', component: () => import('/src/views/super/UtilityView.vue'), props: true },
+          { path: '/:rest(.*)*', component: Blank },
+        ],
+      })
+
+      const app = createApp({ render: () => h('main', { class: 'px-4 py-5 sm:px-6' }, [h(RouterView)]) })
+      app.use(createPinia())
+      app.use(router)
+
+      const auth = useAuthStore()
+      const rental = useRentalStore()
+      const L = '11111111-1111-4111-8111-111111111111'
+      const L2 = '22222222-2222-4222-8222-222222222222'
+      const U1 = '33333333-3333-4333-8333-333333333333'
+      const ids = { admin: '99999999-9999-4999-8999-999999999999', landlord: L, tenant: U1 }
+      const roles = { admin: 'superadmin', landlord: 'landlord', tenant: 'tenant' }
+      auth.$patch({
+        session: { user: { id: ids[as], email: 'test@example.com' } },
+        profile: { id: ids[as], role: roles[as], full_name: as === 'tenant' ? 'John Mukasa' : as === 'admin' ? 'Main Admin' : 'Grace Nakato', email: 'test@example.com', preferred_payment: 'mobile_money' },
+        ready: true,
+      })
+
+      const now = new Date()
+      const ym = (back) => { const d = new Date(now.getFullYear(), now.getMonth() - back, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
+      const ago = (days) => new Date(Date.now() - days * 864e5).toISOString()
+      const day = (days) => ago(days).slice(0, 10)
+      const uid = (n) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
+      const R1 = uid(1), P1 = uid(2), P2 = uid(3), P3 = uid(4), P4 = uid(5)
+      const T1 = uid(10), T2 = uid(11), T3 = uid(12), T4 = uid(13)
+      const W = uid(20), E = uid(21), G = uid(22), S = uid(23), W2 = uid(24)
+      const tenant = (id, name, propertyId, userId, managed = false) => ({ id, landlordId: L, userId, propertyId, name, email: null, phone: '0772123456', leaseStart: day(150), leaseEnd: day(-215), personId: id, managedByLandlord: managed, usesApp: Boolean(userId) && !managed, createdAt: ago(150) })
+      const util = (id, name, amount, methods, extra = {}) => ({ id, landlordId: L, name, amount, methods, rentalIds: [], propertyIds: [], note: null, active: true, startsOn: `${ym(3)}-01`, createdAt: ago(100), updatedAt: ago(100), ...extra })
+      let n = 100
+      const pay = (utilityId, utilityName, tenantId, amount, periods, status, extra = {}) => ({ id: uid(n++), utilityId, landlordId: L, tenantId, utilityName, amount, periods, method: 'mobile_money', network: 'mtn', payerPhone: '0772123456', note: null, paidOn: day(extra.daysAgo ?? 1), status, submittedRole: 'tenant', reviewedRole: status === 'pending' ? null : 'landlord', reviewedAt: status === 'pending' ? null : ago(extra.daysAgo ?? 1), rejectReason: status === 'rejected' ? 'The money did not arrive' : null, landlordSavedAt: extra.saved ? ago(0) : null, tenantSavedAt: extra.saved ? ago(0) : null, createdAt: ago(extra.daysAgo ?? 1), ...extra })
+
+      const empty = qs.get('empty')
+      rental.$patch({
+        loaded: true,
+        rentals: [{ id: R1, landlordId: L, name: 'Kira Heights', location: 'Kira', type: 'apartments', createdAt: ago(200) }],
+        properties: [
+          { id: P1, landlordId: L, name: 'Room 1', location: 'Kira', type: 'room', rent: 300000, rentalId: R1, createdAt: ago(200) },
+          { id: P2, landlordId: L, name: 'Room 2', location: 'Kira', type: 'room', rent: 300000, rentalId: R1, createdAt: ago(200) },
+          { id: P3, landlordId: L, name: 'Room 3', location: 'Kira', type: 'room', rent: 250000, rentalId: R1, createdAt: ago(200) },
+          { id: P4, landlordId: L, name: 'Ntinda House', location: 'Ntinda', type: 'house', rent: 900000, rentalId: null, createdAt: ago(200) },
+        ],
+        tenants: [tenant(T1, 'John Mukasa', P1, U1), tenant(T2, 'Sarah Namuli', P2, uid(90)), tenant(T3, 'Peter Okello', P4, uid(91)), tenant(T4, 'Agnes Atim', P3, null, true)],
+        landlord_pay_accounts: [{ id: uid(60), landlordId: L, network: 'mtn', phone: '0772555111', accountName: 'Grace Nakato', bankName: null, dialCode: '*165#', createdAt: ago(100) },
+          { id: uid(61), landlordId: L, network: 'bank', phone: '0123456789', accountName: 'Grace Nakato', bankName: 'Stanbic Bank', dialCode: null, createdAt: ago(100) }],
+        owner: { full_name: 'Grace Nakato', phone: '0772555111' },
+        landlords: [{ id: L, name: 'Grace Nakato', email: 'grace@example.com', phone: '0772555111', active: true, createdAt: ago(300) }, { id: L2, name: 'Moses Kato', email: 'moses@example.com', phone: '0701000000', active: true, createdAt: ago(200) }],
+        utilities: empty ? [] : [
+          util(W, 'Water', 30000, ['mobile_money', 'cash'], { note: 'Pay by the 5th of each month.' }),
+          util(E, 'Electricity', 50000, ['mobile_money', 'bank', 'cash']),
+          util(G, 'Garbage collection', 10000, ['cash'], { rentalIds: [R1] }),
+          util(S, 'Security', 20000, ['mobile_money', 'cash'], { active: false }),
+        ],
+        utility_payments: empty ? [] : [
+          pay(W, 'Water', T1, 30000, [ym(3), ym(2)], 'confirmed', { daysAgo: 40, saved: true }),
+          pay(W, 'Water', T1, 30000, [ym(1)], 'confirmed', { daysAgo: 20, saved: true }),
+          pay(W, 'Water', T1, 30000, [ym(0)], 'confirmed', { daysAgo: 0 }),
+          pay(W, 'Water', T2, 30000, [ym(0)], 'pending', { daysAgo: 0 }),
+          pay(W, 'Water', T4, 60000, [ym(2), ym(0)], 'confirmed', { daysAgo: 1, method: 'cash', network: null, payerPhone: null, submittedRole: 'landlord' }),
+          pay(E, 'Electricity', T1, 50000, [ym(0)], 'pending', { daysAgo: 0, method: 'bank', network: null, payerPhone: null }),
+          pay(E, 'Electricity', T3, 100000, [ym(1), ym(0)], 'confirmed', { daysAgo: 2, method: 'cash', network: null, payerPhone: null, submittedRole: 'landlord' }),
+          pay(G, 'Garbage collection', T2, 10000, [ym(0)], 'rejected', { daysAgo: 3, method: 'cash', network: null, payerPhone: null }),
+          pay(G, 'Garbage collection', T1, 20000, [ym(1), ym(0)], 'confirmed', { daysAgo: 5, method: 'cash', network: null, payerPhone: null, submittedRole: 'landlord' }),
+        ],
+        payments: [
+          { id: uid(300), landlordId: L, tenantId: T1, propertyId: P1, period: ym(1), amount: 300000, amountPaid: 300000, balance: 0, creditedDays: 0, monthCredited: true, dueDate: `${ym(1)}-05`, paidAt: ago(35), method: 'MTN Mobile Money', reference: null, status: 'paid' },
+          { id: uid(301), landlordId: L, tenantId: T3, propertyId: P4, period: ym(0), amount: 900000, amountPaid: 450000, balance: 450000, creditedDays: 15, monthCredited: false, dueDate: `${ym(0)}-05`, paidAt: null, method: 'Cash', reference: null, status: 'overdue' },
+        ],
+        notifications: [
+          { id: uid(70), tenantId: T1, landlordId: L, type: 'utility', title: 'Utility payment confirmed', body: 'Your MTN Mobile Money payment of UGX 30,000 for Water has been confirmed.', read: false, tenantHidden: false, createdAt: ago(0) },
+          { id: uid(71), tenantId: T1, landlordId: L, type: 'utility', title: 'New utility', body: 'Your landlord added Electricity: UGX 50,000 a month.', read: true, tenantHidden: false, createdAt: ago(5) },
+        ],
+      })
+      // Fake database calls: they only change the made-up data here (nothing leaves this page)
+      const wait = () => new Promise((r) => setTimeout(r, 120))
+      const setPay = (id, patch) => (rental.utility_payments = rental.utility_payments.map((p) => (p.id === id ? { ...p, ...patch } : p)))
+      window.__calls = []
+      const log = (name, args) => window.__calls.push([name, JSON.parse(JSON.stringify(args ?? null))])
+      rental.confirmUtilityPayment = async (id) => { log('confirm', id); await wait(); setPay(id, { status: 'confirmed', reviewedRole: 'landlord', reviewedAt: new Date().toISOString(), landlordSavedAt: null, tenantSavedAt: null }) }
+      rental.rejectUtilityPayment = async (id, reason) => { log('reject', [id, reason]); await wait(); setPay(id, { status: 'rejected', reviewedRole: 'landlord', reviewedAt: new Date().toISOString(), rejectReason: reason?.trim() || null }) }
+      rental.cancelUtilityPayment = async (id) => { log('cancel', id); await wait(); setPay(id, { status: 'cancelled', reviewedAt: new Date().toISOString() }) }
+      rental.markUtilityReceiptSaved = async (id) => { log('saved', id); setPay(id, as === 'tenant' ? { tenantSavedAt: new Date().toISOString() } : { landlordSavedAt: new Date().toISOString() }) }
+      rental.saveUtility = async (u) => { log('saveUtility', u); await wait(); if (u.id) rental.utilities = rental.utilities.map((x) => (x.id === u.id ? { ...x, ...u } : x)); else rental.utilities = [...rental.utilities, util(uid(500 + rental.utilities.length), u.name, u.amount, u.methods)]; return u.id }
+      rental.deleteUtility = async (id) => { log('deleteUtility', id); await wait(); rental.utilities = rental.utilities.filter((x) => x.id !== id) }
+      rental.submitUtilityPayment = async (a) => {
+        log('submit', a)
+        await wait()
+        const { nextMonths } = await import('/src/utils/utilityMonths.js')
+        const u = rental.utilityById(a.utilityId)
+        const t = rental.tenantById(a.tenantId ?? T1)
+        const periods = nextMonths(u, t, rental.utilityPaymentsFor(u.id, t.id), a.months ?? 1)
+        const landlord = as === 'landlord'
+        const p = pay(u.id, u.name, t.id, a.amount ?? u.amount * (a.months ?? 1), periods, landlord ? 'confirmed' : 'pending', { daysAgo: 0, method: a.method ?? 'cash', network: a.network ?? null, payerPhone: a.payerPhone ?? null, note: a.note || null, submittedRole: landlord ? 'landlord' : 'tenant' })
+        rental.utility_payments = [p, ...rental.utility_payments]
+        return { id: p.id, periods, amount: p.amount, status: p.status }
+      }
+      app.mount('#app')
+      window.__router = router
+    </script>
+  </body>
+</html>
+

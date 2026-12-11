@@ -99,6 +99,9 @@ const UPDATE = [
   '74_sticker_unassign.sql',
   '75_google_sign_in.sql',
   '76_sticker_remove_reason.sql',
+  '77_receipt_saved_agreement_photos.sql',
+  '78_report_reminders.sql',
+  '79_utilities.sql',
 ]
 const updateHeader = `-- ============================================================================
 -- Renta UG · update an EXISTING database (GENERATED, do not edit, run \`npm run db:bundle\`)

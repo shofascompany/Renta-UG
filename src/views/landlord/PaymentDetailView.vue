@@ -60,13 +60,15 @@ const payments = computed(() => {
       const months = p.receipts.map((r) => ({ id: r.id, period: periodOf(r.paymentId), amount: r.amount, window: windows.value.get(r.id) ?? null, here: r.paymentId === props.id }))
       const ws = months.map((m) => m.window).filter(Boolean)
       const from = ws.length ? ws.map((w) => w.from).sort()[0] : null
+      // The first day it pays for, the same as on the receipt: a top-up starts the day after the time before it ended
+      const start = ws.length ? ws.slice().sort((a, b) => a.from.localeCompare(b.from))[0].start ?? from : null
       const to = ws.length ? ws.map((w) => w.to).sort().at(-1) : null
       const days = ws.reduce((s, w) => s + w.days, 0)
       // Time that started before the day it was paid: debt days, paid first
       const payDay = dayOf(p.at)
       const debt = from && payDay && from < payDay ? Math.min(days, daysBetween(from, payDay)) : 0
       return {
-        ...p, months, from, to, days, debt, added: days - debt,
+        ...p, months, from, start, to, days, debt, added: days - debt,
         cash: cashRecordOf(p, rental.cash_payments),
         here: months.find((m) => m.here)?.amount ?? 0,
         focus: p.receipts.some((r) => r.id === route.query.receipt),
@@ -79,7 +81,10 @@ const statusText = { paid: 'Paid', pending: 'Due', overdue: 'Overdue' }
 const isCash = (p) => /cash/i.test(p.method ?? '')
 const methodText = (p) => (isCash(p) ? 'Cash' : p.method || 'Mobile money')
 const dayMonth = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-const range = (w) => (w.from.slice(0, 4) === w.to.slice(0, 4) ? `${dayMonth(w.from)} – ${formatDate(w.to)}` : `${formatDate(w.from)} – ${formatDate(w.to)}`)
+const range = (w) => {
+  const from = w.start ?? w.from
+  return from.slice(0, 4) === w.to.slice(0, 4) ? `${dayMonth(from)} – ${formatDate(w.to)}` : `${formatDate(from)} – ${formatDate(w.to)}`
+}
 const daysWord = (n) => `${n} day${n === 1 ? '' : 's'}`
 
 // ── Record a payment (the month is not paid in full) ──
@@ -218,7 +223,7 @@ onMounted(async () => {
           <!-- The rental time it bought -->
           <template v-if="p.from">
             <dl class="grid grid-cols-2 border-t border-slate-100 text-sm" data-time>
-              <div class="px-4 py-3 sm:px-5"><dt class="flex items-center gap-1.5 text-xs text-slate-500"><CalendarRange class="size-3.5" /> Rental time starts</dt><dd class="mt-0.5 font-semibold text-slate-900">{{ formatDate(p.from) }}</dd></div>
+              <div class="px-4 py-3 sm:px-5"><dt class="flex items-center gap-1.5 text-xs text-slate-500"><CalendarRange class="size-3.5" /> Rental time starts</dt><dd class="mt-0.5 font-semibold text-slate-900">{{ formatDate(p.start) }}</dd></div>
               <div class="border-l border-slate-100 px-4 py-3 sm:px-5"><dt class="text-xs text-slate-500">Final date</dt><dd class="mt-0.5 font-semibold text-slate-900">{{ formatDate(p.to) }}</dd></div>
             </dl>
             <p class="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500 sm:px-5">
@@ -237,7 +242,7 @@ onMounted(async () => {
           <div class="flex flex-wrap items-center gap-2 border-t border-slate-100 p-3 sm:px-5">
             <template v-if="!only">
               <button type="button" class="pd-mini" :disabled="Boolean(saving)" @click="savePayment(p)">
-                <Loader2 v-if="saving === p.id" class="size-4 animate-spin" /><ImageDown v-else class="size-4" /> {{ saving === p.id ? 'Saving…' : 'Receipt' }}
+                <Loader2 v-if="saving === p.id" class="size-4 animate-spin" /><ImageDown v-else class="size-4" /> {{ saving === p.id ? 'Saving…' : 'Download receipt' }}
               </button>
               <button v-if="canShare" type="button" class="pd-mini pd-mini-wa" @click="sharePayment(p)"><MessageCircle class="size-4" /> WhatsApp</button>
             </template>

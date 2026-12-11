@@ -1,8 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createInvite, openInvite, LINK_HOURS } from '../server/invite.js'
-import { completeTenantAccount } from '../server/admin.js'
+import { completeTenantAccount, isPlaceholderEmail as serverRule } from '../server/admin.js'
+import { isPlaceholderEmail } from '../src/lib/placeholderEmail.js'
 import { deleteInboxItem } from '../server/inbox.js'
+
+test('the stand-in email of a landlord-made login is never taken for a real one (browser and server agree)', () => {
+  assert.equal(serverRule, isPlaceholderEmail) // one rule, shared
+  for (const e of ['tenant-1@phone-signin.example.com', 'Tenant-1@Phone-Signin.Example.com', ' tenant-1@phone-signin.example.com ']) assert.equal(isPlaceholderEmail(e), true)
+  for (const e of ['sarah@gmail.com', 'phone-signin.example.com@gmail.com', '', null, undefined]) assert.equal(isPlaceholderEmail(e), false)
+})
 
 const T = '11111111-2222-4333-8444-555555555555'
 const L = 'landlord-1'

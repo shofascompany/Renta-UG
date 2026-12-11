@@ -1,13 +1,16 @@
 <script setup>
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   Wallet, Building2, Banknote, CalendarCheck, DoorOpen, ChevronRight, CalendarClock, ArrowDownLeft, BarChart3, Plus, History, Trophy,
-  Smartphone, House, UserCog, Send, AlertCircle,
+  Smartphone, House, UserCog, Send, AlertCircle, Landmark, Zap, HandCoins, Pause,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useAuthStore } from '@/stores/auth'
 import { useRentAnalytics, compactUGX, longMonth } from '@/composables/useRentAnalytics'
 import { formatUGX, formatDate, millionsUGX } from '@/utils/format'
+import { now } from '@/lib/now'
+import { UTILITY_SUGGESTIONS, utilityState, kampalaMonth, monthLong } from '@/lib/utilities'
 import Panel from '@/components/admin/Panel.vue'
 import ListRow from '@/components/admin/ListRow.vue'
 import PayStatus from '@/components/PayStatus.vue'
@@ -15,10 +18,12 @@ import ColumnChart from '@/components/charts/ColumnChart.vue'
 import RankBars from '@/components/charts/RankBars.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import RotatingText from '@/components/RotatingText.vue'
+import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 
 // Landlord overview: total revenue, the best house, cash vs mobile money, properties,
 // how long each tenant has left, and what needs action. Every row opens its details.
 const rental = useRentalStore()
+const router = useRouter()
 const auth = useAuthStore()
 const a = useRentAnalytics()
 
@@ -39,6 +44,8 @@ const lines = computed(() => {
   if (vacant) out.push(`${vacant} room${vacant === 1 ? ' is' : 's are'} ready for a new tenant.`)
   else if (rental.properties.length) out.push('Every room you own is occupied.')
   if (cashToConfirm.value.length) out.push(`${cashToConfirm.value.length} cash payment${cashToConfirm.value.length === 1 ? ' is' : 's are'} waiting for you to confirm.`)
+  const utilityWaiting = rental.pendingUtilityPayments.length
+  if (utilityWaiting) out.push(`${utilityWaiting} utility payment${utilityWaiting === 1 ? ' is' : 's are'} waiting for you to confirm.`)
   out.push('Tap any row below to see its full details.')
   return out
 })
@@ -93,10 +100,9 @@ const placeBars = computed(() =>
   [...places.value].sort((x, y) => y.collected - x.collected).map((p) => ({ label: p.name, value: p.collected })),
 )
 
-// Cash vs mobile money
-const mobile = computed(() => a.channels.value[0])
-const cash = computed(() => a.channels.value[1])
-const paymentsCount = computed(() => mobile.value.count + cash.value.count)
+// Mobile money vs bank vs cash
+const paymentsCount = computed(() => a.channels.value.reduce((s, c) => s + c.count, 0))
+const channelIcon = { 'Mobile money': Smartphone, Bank: Landmark, Cash: Banknote }
 
 const stays = computed(() => a.tenancies.value.slice(0, 5))
 const recent = computed(() => a.revenue.value.slice(0, 5))
@@ -107,6 +113,34 @@ const tenantName = (id) => rental.tenantById(id)?.name ?? 'Former tenant'
 // A tenant without a smartphone has their own account page; everyone else opens the normal tenant page
 const tenantLink = (t) => (t.managedByLandlord ? `/landlord/managed/${t.id}` : `/landlord/tenants/${t.id}`)
 const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 30 ? 'disc-amber' : 'disc-sky')
+
+// Utilities (water, electricity, garbage…) tenants pay on top of rent: this month at a glance, and a quick way to add one
+const utilityMonth = computed(() => kampalaMonth(now.value))
+const utilityCards = computed(() => {
+  const at = now.value
+  return rental.utilitiesOf().map((u) => {
+    const pays = rental.utilityPaymentsByUtility.get(u.id) ?? []
+    const payers = u.active ? rental.payersOf(u) : []
+    let paid = 0
+    let due = 0
+    for (const t of payers) {
+      const s = utilityState(u, t, pays.filter((p) => p.tenantId === t.id), at)
+      if (s.thisMonth === 'paid') paid++
+      else if (s.thisMonth === 'due') due++
+    }
+    return { u, payers: payers.length, paid, due }
+  })
+})
+const utilityTotals = computed(() => ({
+  on: utilityCards.value.filter((c) => c.u.active).length,
+  due: utilityCards.value.reduce((s, c) => s + c.due, 0),
+  monthIn: rental.utility_payments
+    .filter((p) => p.status === 'confirmed' && String(p.paidOn).slice(0, 7) === utilityMonth.value)
+    .reduce((s, p) => s + p.amount, 0),
+}))
+const utilityStarters = UTILITY_SUGGESTIONS.slice(0, 4)
+// Adding one opens its own page (views/landlord/UtilityFormView.vue), with a starter's name filled in
+const addUtility = (name = '') => router.push({ path: '/landlord/utilities/new', query: name ? { name } : {} })
 </script>
 
 <template>
@@ -176,6 +210,20 @@ const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 
       </div>
       <ChevronRight class="size-5 shrink-0 text-sky-700" />
     </RouterLink>
+
+    <!-- Utility payments tenants sent -->
+    <RouterLink
+      v-if="rental.pendingUtilityPayments.length"
+      :to="{ path: '/landlord/utilities', query: { tab: 'record' } }"
+      class="rise flex items-center gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 transition hover:bg-amber-100/60"
+    >
+      <span class="icon-tile tile-amber"><HandCoins class="size-5" /></span>
+      <div class="min-w-0 flex-1">
+        <p class="font-semibold text-slate-900">{{ rental.pendingUtilityPayments.length }} utility payment{{ rental.pendingUtilityPayments.length === 1 ? '' : 's' }} to confirm</p>
+        <p class="truncate text-sm text-slate-600">Tenants say they paid water, electricity or another utility.</p>
+      </div>
+      <ChevronRight class="size-5 shrink-0 text-amber-700" />
+    </RouterLink>
     <!-- Getting started -->
     <Panel v-if="!rental.properties.length" title="Get started">
       <ol class="grid gap-3 text-sm text-slate-600 sm:grid-cols-3">
@@ -244,8 +292,7 @@ const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 
         <div class="sheet p-5">
           <div v-if="paymentsCount" class="flex items-start gap-3.5">
             <span class="icon-disc disc-solid size-12 rounded-2xl">
-              <Smartphone v-if="a.topChannel.value.label === 'Mobile money'" class="size-6" />
-              <Banknote v-else class="size-6" />
+              <component :is="channelIcon[a.topChannel.value.label]" class="size-6" />
             </span>
             <div class="min-w-0">
               <p class="text-xs font-semibold tracking-wider text-brand-700 uppercase">Used most</p>
@@ -253,26 +300,109 @@ const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 
               <p class="text-sm text-slate-500">{{ a.topChannel.value.count }} of {{ paymentsCount }} payments</p>
             </div>
           </div>
-          <p v-else class="text-sm text-slate-500">Once tenants pay, you'll see here whether they use cash or mobile money.</p>
+          <p v-else class="text-sm text-slate-500">Once tenants pay, you'll see here whether they use mobile money, the bank or cash.</p>
 
-          <!-- one whole split in two, labelled below so colour is never the only cue -->
+          <!-- one whole split in three, labelled below so colour is never the only cue -->
           <div class="viz mt-5">
-            <div v-if="paymentsCount" class="flex h-3 gap-0.5 overflow-hidden" role="img" :aria-label="`Mobile money ${mobile.share}%, cash ${cash.share}%`">
-              <div v-if="mobile.value" class="h-full rounded-full" :style="{ width: `${mobile.share}%`, background: 'var(--series-1)' }" />
-              <div v-if="cash.value" class="h-full rounded-full" :style="{ width: `${cash.share}%`, background: 'var(--series-2)' }" />
+            <div v-if="paymentsCount" class="flex h-3 gap-0.5 overflow-hidden" role="img" :aria-label="a.channels.value.map((c) => `${c.label} ${c.share}%`).join(', ')">
+              <template v-for="c in a.channels.value" :key="c.label">
+                <div v-if="c.value" class="h-full rounded-full" :style="{ width: `${c.share}%`, background: c.color }" />
+              </template>
             </div>
             <div v-else class="h-3 rounded-full bg-slate-100" />
 
-            <div class="mt-4 grid grid-cols-2 gap-3">
-              <div v-for="(c, i) in [mobile, cash]" :key="c.label" class="rounded-2xl bg-slate-50 p-4">
-                <p class="flex items-center gap-2 text-sm font-medium text-slate-700">
-                  <span class="size-2.5 rounded-sm" :style="{ background: i ? 'var(--series-2)' : 'var(--series-1)' }" />
+            <div class="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
+              <div v-for="c in a.channels.value" :key="c.label" class="min-w-0 rounded-2xl bg-slate-50 p-3 sm:p-4">
+                <p class="flex items-center gap-1.5 truncate text-xs font-medium text-slate-700 sm:gap-2 sm:text-sm">
+                  <span class="size-2.5 shrink-0 rounded-sm" :style="{ background: c.color }" />
                   {{ c.label }}
                 </p>
-                <p class="mt-2 text-base font-bold text-slate-900 tabular-nums sm:text-xl">{{ formatUGX(c.value) }}</p>
-                <p class="text-xs text-slate-500">{{ c.count }} payment{{ c.count === 1 ? '' : 's' }} · {{ c.share }}%</p>
+                <p class="mt-2 truncate text-sm font-bold text-slate-900 tabular-nums sm:text-lg">{{ formatUGX(c.value) }}</p>
+                <p class="truncate text-[11px] text-slate-500 sm:text-xs">{{ c.count }} payment{{ c.count === 1 ? '' : 's' }} · {{ c.share }}%</p>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Utilities: water, electricity, garbage… tenants pay with rent -->
+      <section class="rise lg:col-span-5" style="--d: 120ms" data-dash-utilities>
+        <div class="flex items-center justify-between">
+          <h2 class="section-title">Utilities</h2>
+          <RouterLink v-if="utilityCards.length" to="/landlord/utilities" class="mb-2.5 text-xs font-semibold text-brand-700">See all</RouterLink>
+        </div>
+        <div class="sheet overflow-hidden">
+          <template v-if="utilityCards.length">
+            <!-- This month, and the add button -->
+            <div class="flex flex-wrap items-center gap-3.5 px-4 pt-4 sm:px-5 sm:pt-5">
+              <span class="icon-tile tile-amber size-12"><Zap class="size-6" /></span>
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-semibold tracking-wider text-brand-700 uppercase">{{ monthLong(utilityMonth) }}</p>
+                <p class="truncate text-lg font-semibold text-slate-900 tabular-nums">{{ formatUGX(utilityTotals.monthIn) }} <span class="text-sm font-normal text-slate-500">collected</span></p>
+              </div>
+              <button type="button" class="btn-primary h-11 w-full rounded-2xl px-5 text-sm sm:w-auto" data-dash-add-utility @click="addUtility()">
+                <Plus class="size-4" stroke-width="2.6" /> Add utility
+              </button>
+            </div>
+
+            <div class="mt-4 grid grid-cols-3 gap-2 px-4 sm:gap-3 sm:px-5">
+              <div class="rounded-2xl bg-slate-50 p-3">
+                <p class="text-xs text-slate-500">On</p>
+                <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ utilityTotals.on }}</p>
+              </div>
+              <RouterLink :to="{ path: '/landlord/utilities' }" class="rounded-2xl p-3 transition" :class="utilityTotals.due ? 'bg-amber-50 hover:bg-amber-100/70' : 'bg-slate-50 hover:bg-slate-100'">
+                <p class="truncate text-xs" :class="utilityTotals.due ? 'text-amber-700' : 'text-slate-500'">Yet to pay</p>
+                <p class="mt-0.5 text-lg font-bold tabular-nums" :class="utilityTotals.due ? 'text-amber-800' : 'text-slate-900'">{{ utilityTotals.due }}</p>
+              </RouterLink>
+              <RouterLink :to="{ path: '/landlord/utilities', query: { tab: 'record' } }" class="rounded-2xl bg-slate-50 p-3 transition hover:bg-slate-100">
+                <p class="truncate text-xs text-slate-500">To confirm</p>
+                <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ rental.pendingUtilityPayments.length }}</p>
+              </RouterLink>
+            </div>
+
+            <!-- Each utility: how many paid this month -->
+            <div class="dash-ut-row flex gap-2.5 overflow-x-auto px-4 pt-4 pb-4 sm:px-5 sm:pb-5">
+              <RouterLink v-for="c in utilityCards" :key="c.u.id" :to="`/landlord/utilities/${c.u.id}`" class="dash-ut" :class="!c.u.active && 'dash-ut-off'">
+                <div class="flex items-center gap-2.5">
+                  <UtilityIcon :name="c.u.name" size="sm" />
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-sm font-semibold text-slate-900">{{ c.u.name }}</p>
+                    <p class="truncate text-xs text-slate-500 tabular-nums">{{ formatUGX(c.u.amount) }} a month</p>
+                  </div>
+                </div>
+                <template v-if="c.u.active && c.payers">
+                  <div class="dash-ut-bar mt-3"><span :style="{ width: `${Math.round((c.paid / c.payers) * 100)}%` }" /></div>
+                  <p class="mt-1.5 text-[11px] text-slate-500"><strong class="text-slate-800">{{ c.paid }} of {{ c.payers }}</strong> paid</p>
+                </template>
+                <p v-else-if="c.u.active" class="mt-3 text-[11px] text-slate-400">No tenant pays it yet</p>
+                <p v-else class="mt-3 flex items-center gap-1 text-[11px] text-slate-400"><Pause class="size-3" /> Paused</p>
+              </RouterLink>
+              <button type="button" class="dash-ut dash-ut-add" @click="addUtility()">
+                <span class="dash-ut-plus"><Plus class="size-4" stroke-width="2.6" /></span>
+                <span class="text-sm font-semibold">Add another</span>
+              </button>
+            </div>
+          </template>
+
+          <!-- None yet -->
+          <div v-else class="px-4 py-5 sm:px-6 sm:py-6">
+            <div class="flex items-start gap-3.5">
+              <span class="icon-tile tile-amber size-12"><Zap class="size-6" /></span>
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold text-slate-900">Charge utilities with rent</p>
+                <p class="mt-0.5 text-sm text-slate-500">Set the bills your tenants pay you every month. They pay them in the app like rent and get a receipt.</p>
+              </div>
+            </div>
+            <div class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <button v-for="s in utilityStarters" :key="s.name" type="button" class="dash-starter" @click="addUtility(s.name)">
+                <UtilityIcon :name="s.name" size="sm" />
+                <span class="min-w-0 flex-1 truncate text-left text-sm font-semibold text-slate-800">{{ s.name }}</span>
+                <Plus class="size-4 shrink-0 text-slate-400" />
+              </button>
+            </div>
+            <button type="button" class="btn-primary mt-4 h-12 w-full rounded-2xl text-[15px]" data-dash-add-utility @click="addUtility()">
+              <Plus class="size-5" stroke-width="2.6" /> Add utility
+            </button>
           </div>
         </div>
       </section>
@@ -385,8 +515,9 @@ const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 
               value-class="text-emerald-700"
             >
               <template #icon>
-                <span class="icon-disc" :class="r.channel === 'Cash' ? 'disc-amber' : 'disc-emerald'">
+                <span class="icon-disc" :class="r.channel === 'Cash' ? 'disc-amber' : r.channel === 'Bank' ? 'disc-sky' : 'disc-emerald'">
                   <Banknote v-if="r.channel === 'Cash'" class="size-5" />
+                  <Landmark v-else-if="r.channel === 'Bank'" class="size-5" />
                   <ArrowDownLeft v-else class="size-5" />
                 </span>
               </template>
@@ -453,4 +584,21 @@ html.dark .rev-tile.hero-stat:hover { background: linear-gradient(135deg, #04785
 html.dark .rev-tile .rev-label { color: #fcd34d; }
 html.dark .rev-tile .rev-value { color: #6ee7b7; }
 html.dark .rev-tile .rev-cur { color: #fcd34d; }
-html.dark .rev-tile .rev-sub, html.dark .rev-tile .rev-chev { color: #a7f3d0; }</style>
+html.dark .rev-tile .rev-sub, html.dark .rev-tile .rev-chev { color: #a7f3d0; }
+
+/* Utilities on the home page: a row of small cards that scrolls sideways on a phone */
+.dash-ut-row { scrollbar-width: none; }
+.dash-ut-row::-webkit-scrollbar { display: none; }
+.dash-ut { display: block; width: 12.5rem; flex-shrink: 0; border-radius: 1.1rem; padding: 0.8rem; background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease, transform 0.12s ease; }
+.dash-ut:hover { box-shadow: inset 0 0 0 1px var(--color-slate-300), 0 10px 22px -18px rgb(15 23 42 / 0.45); }
+.dash-ut:active { transform: scale(0.98); }
+.dash-ut-off { opacity: 0.7; }
+.dash-ut-bar { height: 0.375rem; overflow: hidden; border-radius: 9999px; background: var(--color-slate-100); }
+.dash-ut-bar > span { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #34d399, #059669); transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+.dash-ut-add { display: flex; width: 9rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem; color: var(--color-brand-700); background: var(--color-brand-50); box-shadow: none; border: 2px dashed var(--color-brand-200); }
+.dash-ut-add:hover { box-shadow: none; border-color: var(--color-brand-400); }
+.dash-ut-plus { display: flex; width: 2rem; height: 2rem; align-items: center; justify-content: center; border-radius: 9999px; color: #fff; background: linear-gradient(140deg, #2dd4bf, #0f766e); }
+.dash-starter { display: flex; align-items: center; gap: 0.6rem; border-radius: 1rem; padding: 0.55rem 0.7rem 0.55rem 0.55rem; background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease, transform 0.12s ease; }
+.dash-starter:hover { box-shadow: inset 0 0 0 1.5px var(--color-brand-300); }
+.dash-starter:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .dash-ut-bar > span { transition: none; } }</style>
