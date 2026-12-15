@@ -1,16 +1,18 @@
--- 79 · utilities: water, electricity, garbage collection… that a landlord charges every month on top of rent
+-- 79 · utilities: water, electricity, garbage collection… that a landlord charges on top of rent
 --      (safe to run again; no data is deleted)
 --
---  • utilities: what a landlord charges each month (name, amount, the ways tenants may pay: mobile money, bank, cash)
---    and who pays it: every tenant, or only the tenants of some rentals / houses. Paused: nobody is asked to pay it;
---    turned on again, tenants pay from that month (the paused months are not owed).
---  • utility_payments: one payment for one or more whole months of one utility (periods: 'YYYY-MM', the oldest months
---    not paid yet, from the month the utility started or the tenant moved in, whichever is later; up to 12 months
---    ahead). Like rent (database/41, 68): a tenant's payment waits for the landlord to confirm it; a payment the
---    landlord records counts at once.
---  • Notifications (type 'utility'): the tenant when a utility is added, its amount changes or it is turned on again,
---    and when their payment is sent, confirmed, recorded or not confirmed; the landlord's inbox when a tenant sends or
---    cancels one.
+--  • utilities: what a landlord charges (name, the amount, how often: every day, week, month, 3 months, 6 months or
+--    year; the ways tenants may pay: mobile money, bank, cash) and who pays it: every tenant, or only the tenants of
+--    some rentals / houses. A month is always 30 days and a year 360, as for rent (database/52, 53). Paused: nobody is
+--    asked to pay it; turned on again, tenants pay from that day (the paused days are not owed).
+--  • utility_payments: one payment of any amount of one utility. The amount pays for whole days (UGX 45,000 of
+--    UGX 30,000 a month = 45 days): the oldest days not paid yet, from the day the utility started or the tenant moved
+--    in, whichever is later; never more than a year ahead (covers: 'YYYY-MM-DD/YYYY-MM-DD' ranges, days: how many;
+--    periods: the months they touch). Like rent (database/41, 68): a tenant's payment waits for the landlord to confirm
+--    it; a payment the landlord records counts at once.
+--  • Notifications (type 'utility'): the tenant when a utility is added, its amount or how often changes, or it is turned on
+--    again, and when their payment is sent, confirmed, recorded or not confirmed; the landlord's inbox when a tenant
+--    sends or cancels one.
 --  • Receipts are downloaded like rent receipts: the landlord's Records list and the tenant's Payments list show a
 --    one-time button on a new payment (landlord_saved_at / tenant_saved_at, as in database/77).
 --  • The browser only reads these tables; every change goes through the functions below. The main admin reads all.
@@ -20,17 +22,22 @@ create table if not exists public.utilities (
   id uuid primary key default gen_random_uuid(),
   landlord_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   name text not null,
-  amount bigint not null,
+  amount bigint not null, -- for one period (frequency)
+  frequency text not null default 'monthly', -- daily | weekly | monthly | quarterly | half_yearly | yearly
   methods text[] not null default array['mobile_money', 'cash'],
   rental_ids uuid[] not null default '{}', -- only these rentals' rooms (with property_ids; both empty = every tenant)
   property_ids uuid[] not null default '{}', -- only these houses / rooms
   note text,
   active boolean not null default true,
-  starts_on date not null default public.kampala_today(), -- months are owed from this month
+  starts_on date not null default public.kampala_today(), -- days are owed from this day
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.utilities add column if not exists frequency text not null default 'monthly';
 create index if not exists utilities_landlord_idx on public.utilities (landlord_id);
+alter table public.utilities drop constraint if exists utilities_frequency_check;
+alter table public.utilities add constraint utilities_frequency_check
+  check (frequency in ('daily', 'weekly', 'monthly', 'quarterly', 'half_yearly', 'yearly'));
 alter table public.utilities drop constraint if exists utilities_name_length;
 alter table public.utilities add constraint utilities_name_length check (char_length(name) between 2 and 60);
 alter table public.utilities drop constraint if exists utilities_amount_range;
@@ -48,7 +55,9 @@ create table if not exists public.utility_payments (
   tenant_id uuid not null references public.tenants (id) on delete cascade,
   utility_name text not null, -- as it was named when paid (the receipt keeps it)
   amount bigint not null,
-  periods text[] not null, -- the months it pays for, 'YYYY-MM'
+  periods text[] not null, -- the months the days it pays for touch, 'YYYY-MM'
+  covers text[], -- the days it pays for: 'YYYY-MM-DD/YYYY-MM-DD' (first and last day, both paid), oldest first
+  days int, -- how many days it pays for
   method text not null,
   network text,
   payer_phone text,
@@ -65,13 +74,17 @@ create table if not exists public.utility_payments (
   tenant_saved_at timestamptz,
   created_at timestamptz not null default now()
 );
+alter table public.utility_payments add column if not exists covers text[];
+alter table public.utility_payments add column if not exists days int;
 create index if not exists utility_payments_utility_idx on public.utility_payments (utility_id, tenant_id);
 create index if not exists utility_payments_tenant_idx on public.utility_payments (tenant_id);
 create index if not exists utility_payments_landlord_idx on public.utility_payments (landlord_id, created_at desc);
 alter table public.utility_payments drop constraint if exists utility_payments_amount_range;
 alter table public.utility_payments add constraint utility_payments_amount_range check (amount between 1 and 100000000);
 alter table public.utility_payments drop constraint if exists utility_payments_periods_check;
-alter table public.utility_payments add constraint utility_payments_periods_check check (cardinality(periods) between 1 and 12);
+alter table public.utility_payments add constraint utility_payments_periods_check check (cardinality(periods) >= 1);
+alter table public.utility_payments drop constraint if exists utility_payments_days_check;
+alter table public.utility_payments add constraint utility_payments_days_check check (days is null or days >= 1);
 alter table public.utility_payments drop constraint if exists utility_payments_method_check;
 alter table public.utility_payments add constraint utility_payments_method_check check (method in ('mobile_money', 'bank', 'cash'));
 alter table public.utility_payments drop constraint if exists utility_payments_network_check;
@@ -99,57 +112,113 @@ $$;
 revoke execute on function public.utility_applies(uuid[], uuid[], uuid) from public, anon;
 grant execute on function public.utility_applies(uuid[], uuid[], uuid) to authenticated, service_role;
 
--- The first month a tenant owes a utility: the month it started, or the month they moved in, whichever is later
-create or replace function public.utility_first_month(p_utility uuid, p_tenant uuid) returns text
-language sql stable security definer set search_path = '' as $$
-  select to_char(greatest(u.starts_on, coalesce(t.lease_start, (t.created_at at time zone 'Africa/Kampala')::date)), 'YYYY-MM')
-  from public.utilities u, public.tenants t
-  where u.id = p_utility and t.id = p_tenant;
+-- How often → the days one amount pays for: a month is always 30 days and a year 360 (as rent: database/52, 53)
+create or replace function public.utility_days(p_frequency text) returns int
+language sql immutable set search_path = '' as $$
+  select case p_frequency when 'daily' then 1 when 'weekly' then 7 when 'quarterly' then 90
+    when 'half_yearly' then 180 when 'yearly' then 360 else 30 end;
 $$;
-revoke execute on function public.utility_first_month(uuid, uuid) from public, anon, authenticated;
+-- "a day", "a week", "a month", "every 3 months", "every 6 months", "a year"
+create or replace function public.utility_per_text(p_frequency text) returns text
+language sql immutable set search_path = '' as $$
+  select case p_frequency when 'daily' then 'a day' when 'weekly' then 'a week' when 'quarterly' then 'every 3 months'
+    when 'half_yearly' then 'every 6 months' when 'yearly' then 'a year' else 'a month' end;
+$$;
 
--- The next p_count months a payment pays for: the oldest months not paid (or waiting) yet, at most 12 months ahead
-create or replace function public.utility_free_months(p_utility uuid, p_tenant uuid, p_count int) returns text[]
-language plpgsql stable security definer set search_path = '' as $$
-declare
-  v_first text := public.utility_first_month(p_utility, p_tenant);
-  v_taken text[];
-  v_month date;
-  v_last date := (date_trunc('month', public.kampala_today()) + interval '12 months')::date;
-  v_out text[] := '{}';
-begin
-  if v_first is null then raise exception 'That utility was not found.'; end if;
-  select coalesce(array_agg(distinct m), '{}') into v_taken
-  from public.utility_payments x cross join lateral unnest(x.periods) m
-  where x.utility_id = p_utility and x.tenant_id = p_tenant and x.status in ('pending', 'confirmed');
-  v_month := to_date(v_first || '-01', 'YYYY-MM-DD');
-  while coalesce(cardinality(v_out), 0) < p_count loop
-    if v_month > v_last then
-      raise exception 'That pays more than 12 months ahead.';
-    end if;
-    if not (to_char(v_month, 'YYYY-MM') = any (v_taken)) then
-      v_out := v_out || to_char(v_month, 'YYYY-MM');
-    end if;
-    v_month := (v_month + interval '1 month')::date;
-  end loop;
-  return v_out;
-end $$;
-revoke execute on function public.utility_free_months(uuid, uuid, int) from public, anon, authenticated;
-
--- The days paid for, in full: "1 January 2027 – 31 January 2027", "1 December 2026 – 28 February 2027" (months in a
--- row); months apart: "1 October 2026 – 31 October 2026, 1 December 2026 – 31 December 2026"
-create or replace function public.utility_months_text(p_periods text[]) returns text
+-- The days of whole months ('YYYY-MM'), months in a row joined: {2026-10, 2026-12, 2027-01} →
+-- {2026-10-01/2026-10-31, 2026-12-01/2027-01-31} (payments made before days were counted)
+create or replace function public.utility_month_covers(p_periods text[]) returns text[]
 language sql stable set search_path = '' as $$
   with m as (
     select distinct to_date(x || '-01', 'YYYY-MM-DD') as d from unnest(coalesce(p_periods, '{}'::text[])) x
   ), g as (
     select d, d - make_interval(months => (row_number() over (order by d))::int) as grp from m
   ), r as (
-    select min(d) as a, (max(d) + interval '1 month')::date - 1 as b from g group by grp
+    select min(d) as a, ((max(d) + interval '1 month')::date - 1) as b from g group by grp
   )
-  select coalesce(string_agg(format('%s – %s', to_char(a, 'FMDD FMMonth YYYY'), to_char(b, 'FMDD FMMonth YYYY')), ', ' order by a), '')
-  from r;
+  select coalesce(array_agg(to_char(a, 'YYYY-MM-DD') || '/' || to_char(b, 'YYYY-MM-DD') order by a), '{}') from r;
 $$;
+-- How many days ranges hold
+create or replace function public.utility_covers_days(p_covers text[]) returns int
+language sql stable set search_path = '' as $$
+  select coalesce(sum(split_part(c, '/', 2)::date - split_part(c, '/', 1)::date + 1), 0)::int
+  from unnest(coalesce(p_covers, '{}'::text[])) c;
+$$;
+-- The days paid for, in full: "1 December 2026 – 14 January 2027" · one day: "13 December 2026" ·
+-- apart: "1 October 2026 – 30 October 2026, 1 December 2026 – 30 December 2026"
+create or replace function public.utility_covers_text(p_covers text[]) returns text
+language sql stable set search_path = '' as $$
+  select coalesce(string_agg(
+    case when split_part(c, '/', 1) = split_part(c, '/', 2)
+      then to_char(split_part(c, '/', 1)::date, 'FMDD FMMonth YYYY')
+      else to_char(split_part(c, '/', 1)::date, 'FMDD FMMonth YYYY') || ' – ' || to_char(split_part(c, '/', 2)::date, 'FMDD FMMonth YYYY')
+    end, ', ' order by c), '')
+  from unnest(coalesce(p_covers, '{}'::text[])) c;
+$$;
+
+-- Payments made before days were counted: their days are their whole months
+update public.utility_payments
+set covers = public.utility_month_covers(periods), days = public.utility_covers_days(public.utility_month_covers(periods))
+where covers is null and cardinality(periods) >= 1;
+
+-- The first day a tenant owes a utility: the day it started, or the day they moved in, whichever is later
+create or replace function public.utility_first_day(p_utility uuid, p_tenant uuid) returns date
+language sql stable security definer set search_path = '' as $$
+  select greatest(u.starts_on, coalesce(t.lease_start, (t.created_at at time zone 'Africa/Kampala')::date))
+  from public.utilities u, public.tenants t
+  where u.id = p_utility and t.id = p_tenant;
+$$;
+revoke execute on function public.utility_first_day(uuid, uuid) from public, anon, authenticated;
+
+-- The days the next payment of p_days days pays for: the oldest days not paid (or waiting) yet, from the first day;
+-- never past one year (365 days) from today. → 'YYYY-MM-DD/YYYY-MM-DD' ranges, oldest first
+create or replace function public.utility_take_days(p_utility uuid, p_tenant uuid, p_days int) returns text[]
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_first date := public.utility_first_day(p_utility, p_tenant);
+  v_at date;
+  v_end date;
+  v_left int := coalesce(p_days, 0);
+  v_out text[] := '{}';
+  r record;
+begin
+  if v_first is null then raise exception 'That utility was not found.'; end if;
+  if v_left < 1 then raise exception 'That amount does not pay for one day. Enter more.'; end if;
+  v_at := v_first;
+  for r in
+    select a, b from (
+      select split_part(c, '/', 1)::date as a, split_part(c, '/', 2)::date as b
+      from public.utility_payments x
+      cross join lateral unnest(coalesce(x.covers, public.utility_month_covers(x.periods))) c
+      where x.utility_id = p_utility and x.tenant_id = p_tenant and x.status in ('pending', 'confirmed')
+    ) s
+    where b >= v_first
+    order by a, b
+  loop
+    exit when v_left = 0;
+    if r.b < v_at then continue; end if;
+    if r.a > v_at then
+      v_end := least(r.a - 1, v_at + (v_left - 1));
+      v_out := v_out || (to_char(v_at, 'YYYY-MM-DD') || '/' || to_char(v_end, 'YYYY-MM-DD'));
+      v_left := v_left - (v_end - v_at + 1);
+    end if;
+    v_at := r.b + 1;
+  end loop;
+  if v_left > 0 then
+    v_end := v_at + (v_left - 1);
+    v_out := v_out || (to_char(v_at, 'YYYY-MM-DD') || '/' || to_char(v_end, 'YYYY-MM-DD'));
+  end if;
+  if v_end > public.kampala_today() + 365 then
+    raise exception 'That pays up to %, more than a year ahead. Pay a smaller amount.', to_char(v_end, 'FMDD FMMonth YYYY');
+  end if;
+  return v_out;
+end $$;
+revoke execute on function public.utility_take_days(uuid, uuid, int) from public, anon, authenticated;
+
+-- Made for whole months (before days were counted); nothing uses them now
+drop function if exists public.utility_free_months(uuid, uuid, int);
+drop function if exists public.utility_first_month(uuid, uuid);
+drop function if exists public.utility_months_text(text[]);
 
 -- "MTN Mobile Money", "Airtel Money", "mobile money", "bank", "cash"
 create or replace function public.utility_method_text(p_method text, p_network text) returns text
@@ -197,6 +266,8 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 -- ── Landlord: add or change a utility ──
+-- p_amount: what tenants pay each period; p_frequency: how often (daily | weekly | monthly | quarterly | half_yearly | yearly)
+drop function if exists public.save_utility(uuid, text, bigint, text[], uuid[], uuid[], text, boolean);
 create or replace function public.save_utility(
   p_id uuid,
   p_name text,
@@ -205,12 +276,15 @@ create or replace function public.save_utility(
   p_rental_ids uuid[] default '{}',
   p_property_ids uuid[] default '{}',
   p_note text default null,
-  p_active boolean default true
+  p_active boolean default true,
+  p_frequency text default 'monthly'
 ) returns uuid
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   me uuid := auth.uid();
   v_name text := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_freq text := coalesce(nullif(trim(p_frequency), ''), 'monthly');
+  v_per text;
   v_methods text[];
   v_rentals uuid[];
   v_props uuid[];
@@ -224,7 +298,14 @@ begin
   if char_length(v_name) < 2 or char_length(v_name) > 60 then
     raise exception 'Enter the name of the utility (2 to 60 letters).';
   end if;
-  if p_amount is null or p_amount < 100 then raise exception 'Enter the amount tenants pay each month (at least UGX 100).'; end if;
+  if v_freq not in ('daily', 'weekly', 'monthly', 'quarterly', 'half_yearly', 'yearly') then
+    raise exception 'Choose how often tenants pay it.';
+  end if;
+  v_per := public.utility_per_text(v_freq);
+  -- At least UGX 100, and at least UGX 1 a day
+  if p_amount is null or p_amount < greatest(100, public.utility_days(v_freq)) then
+    raise exception 'Enter the amount tenants pay % (at least %).', v_per, public.ugx(greatest(100, public.utility_days(v_freq)));
+  end if;
   if p_amount > 50000000 then raise exception 'That amount is too large.'; end if;
   select coalesce(array_agg(distinct m order by m), '{}') into v_methods
   from unnest(coalesce(p_methods, '{}')) m where m in ('mobile_money', 'bank', 'cash');
@@ -245,14 +326,14 @@ begin
     if (select count(*) from public.utilities where landlord_id = me) >= 40 then
       raise exception 'You can have up to 40 utilities.';
     end if;
-    insert into public.utilities (landlord_id, name, amount, methods, rental_ids, property_ids, note, active)
-    values (me, v_name, p_amount, v_methods, v_rentals, v_props, v_note, v_active)
+    insert into public.utilities (landlord_id, name, amount, frequency, methods, rental_ids, property_ids, note, active)
+    values (me, v_name, p_amount, v_freq, v_methods, v_rentals, v_props, v_note, v_active)
     returning id into v_id;
     if v_active then
       insert into public.notifications (landlord_id, tenant_id, type, title, body)
       select me, t.id, 'utility', 'New utility',
-        format('Your landlord added %s: %s a month, from %s. You can pay it on the Utilities page.',
-          v_name, public.ugx(p_amount), to_char(date_trunc('month', public.kampala_today()), 'FMDD FMMonth YYYY'))
+        format('Your landlord added %s: %s %s, from %s. You can pay it on the Utilities page.',
+          v_name, public.ugx(p_amount), v_per, to_char(public.kampala_today(), 'FMDD FMMonth YYYY'))
       from public.tenants t
       where t.landlord_id = me and t.property_id is not null and public.utility_applies(v_rentals, v_props, t.property_id);
     end if;
@@ -262,28 +343,28 @@ begin
   select * into v_old from public.utilities where id = p_id and landlord_id = me for update;
   if not found then raise exception 'That utility was not found.'; end if;
   update public.utilities
-  set name = v_name, amount = p_amount, methods = v_methods, rental_ids = v_rentals, property_ids = v_props,
+  set name = v_name, amount = p_amount, frequency = v_freq, methods = v_methods, rental_ids = v_rentals, property_ids = v_props,
       note = v_note, active = v_active, updated_at = now(),
-      -- Turned on again: tenants pay from this month (the paused months are not owed)
+      -- Turned on again: tenants pay from today (the paused days are not owed)
       starts_on = case when v_active and not v_old.active then greatest(v_old.starts_on, public.kampala_today()) else v_old.starts_on end
   where id = p_id;
 
-  if v_active and (p_amount <> v_old.amount or not v_old.active) then
+  if v_active and (p_amount <> v_old.amount or v_freq <> v_old.frequency or not v_old.active) then
     insert into public.notifications (landlord_id, tenant_id, type, title, body)
     select me, t.id, 'utility',
-      case when not v_old.active then 'Utility on again' else 'Utility amount changed' end,
+      case when not v_old.active then 'Utility on again' when p_amount <> v_old.amount then 'Utility amount changed' else 'Utility changed' end,
       case when not v_old.active
-        then format('%s is on again: %s a month, from %s. You can pay it on the Utilities page.',
-          v_name, public.ugx(p_amount), to_char(date_trunc('month', public.kampala_today()), 'FMDD FMMonth YYYY'))
-        else format('%s is now %s a month (it was %s). Months you already paid for are not affected.',
-          v_name, public.ugx(p_amount), public.ugx(v_old.amount)) end
+        then format('%s is on again: %s %s, from %s. You can pay it on the Utilities page.',
+          v_name, public.ugx(p_amount), v_per, to_char(public.kampala_today(), 'FMDD FMMonth YYYY'))
+        else format('%s is now %s %s (it was %s %s). Days you already paid for are not affected.',
+          v_name, public.ugx(p_amount), v_per, public.ugx(v_old.amount), public.utility_per_text(v_old.frequency)) end
     from public.tenants t
     where t.landlord_id = me and t.property_id is not null and public.utility_applies(v_rentals, v_props, t.property_id);
   end if;
   return p_id;
 end $$;
-revoke execute on function public.save_utility(uuid, text, bigint, text[], uuid[], uuid[], text, boolean) from public, anon;
-grant execute on function public.save_utility(uuid, text, bigint, text[], uuid[], uuid[], text, boolean) to authenticated;
+revoke execute on function public.save_utility(uuid, text, bigint, text[], uuid[], uuid[], text, boolean, text) from public, anon;
+grant execute on function public.save_utility(uuid, text, bigint, text[], uuid[], uuid[], text, boolean, text) to authenticated;
 
 -- ── Landlord: delete a utility nobody has paid (one with payments is kept for the records: pause it instead) ──
 create or replace function public.delete_utility(p_id uuid) returns void
@@ -304,18 +385,20 @@ revoke execute on function public.delete_utility(uuid) from public, anon;
 grant execute on function public.delete_utility(uuid) to authenticated;
 
 -- ── Pay a utility ──
--- Tenant: the whole amount for p_months months, by a way the landlord takes → waits for the landlord.
--- Landlord: records money a tenant paid them (p_tenant_id, p_amount; any way) → counts at once.
--- → { id, periods, amount, status }
+-- Any amount: it pays for whole days of the utility (its amount is for one period: a day, a week, 30 days…), the oldest
+-- days not paid yet first, never more than a year ahead.
+-- Tenant: by a way the landlord takes → waits for the landlord.
+-- Landlord: records money a tenant paid them (p_tenant_id; any way) → counts at once.
+-- → { id, covers, days, periods, amount, status }
+drop function if exists public.submit_utility_payment(uuid, int, text, text, text, text, uuid, bigint);
 create or replace function public.submit_utility_payment(
   p_utility_id uuid,
-  p_months int default 1,
+  p_amount bigint,
   p_method text default 'cash',
   p_network text default null,
   p_payer_phone text default null,
   p_note text default null,
-  p_tenant_id uuid default null,
-  p_amount bigint default null
+  p_tenant_id uuid default null
 ) returns json
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -323,13 +406,15 @@ declare
   v_role text;
   u public.utilities%rowtype;
   t public.tenants%rowtype;
-  v_months int := coalesce(p_months, 1);
+  v_amount bigint := p_amount;
+  v_unit int;
+  v_days bigint;
   v_method text := coalesce(nullif(trim(p_method), ''), 'cash');
   v_network text := nullif(lower(trim(coalesce(p_network, ''))), '');
   v_phone text := nullif(regexp_replace(coalesce(p_payer_phone, ''), '[^0-9+]', '', 'g'), '');
   v_note text := nullif(left(trim(coalesce(p_note, '')), 300), '');
-  v_amount bigint;
   v_status text;
+  v_covers text[];
   v_periods text[];
   v_id uuid;
   v_house text;
@@ -338,7 +423,16 @@ begin
   if me is null then raise exception 'Sign in first.'; end if;
   select * into u from public.utilities where id = p_utility_id;
   if not found then raise exception 'That utility was not found.'; end if;
-  if v_months < 1 or v_months > 12 then raise exception 'Choose 1 to 12 months.'; end if;
+  if v_amount is null or v_amount < 1 then raise exception 'Enter the amount paid.'; end if;
+  if v_amount > 100000000 then raise exception 'That amount is too large.'; end if;
+  -- Whole days: UGX 45,000 of UGX 30,000 a month (30 days) = 45 days
+  v_unit := public.utility_days(u.frequency);
+  v_days := (v_amount * v_unit) / u.amount;
+  if v_days < 1 then
+    raise exception '% does not pay for one day of %. Enter at least %.',
+      public.ugx(v_amount), u.name, public.ugx((u.amount + v_unit - 1) / v_unit);
+  end if;
+  if v_days > 100000 then raise exception 'That pays more than a year ahead. Pay a smaller amount.'; end if; -- the exact limit: utility_take_days
   if v_method not in ('mobile_money', 'bank', 'cash') then raise exception 'Choose mobile money, bank or cash.'; end if;
   if v_method = 'mobile_money' then
     if v_network is not null and v_network not in ('mtn', 'airtel') then raise exception 'Choose MTN or Airtel.'; end if;
@@ -375,7 +469,6 @@ begin
     if (select count(*) from public.utility_payments where tenant_id = t.id and status = 'pending') >= 3 then
       raise exception 'You already have utility payments waiting for your landlord. Wait for them to be checked first.';
     end if;
-    v_amount := u.amount * v_months; -- always the whole amount
     v_status := 'pending';
   elsif public.is_landlord() then
     if u.landlord_id <> me then raise exception 'That utility was not found.'; end if;
@@ -389,24 +482,30 @@ begin
       raise exception '% does not pay %.', t.full_name, u.name;
     end if;
     if not u.active then raise exception '% is paused. Turn it on to record payments.', u.name; end if;
-    v_amount := coalesce(p_amount, u.amount * v_months);
-    if v_amount <= 0 then raise exception 'Enter the amount paid.'; end if;
-    if v_amount > 100000000 then raise exception 'That amount is too large.'; end if;
     v_role := 'landlord';
     v_status := 'confirmed';
   else
     raise exception 'Only tenants and landlords can pay utilities.';
   end if;
 
-  -- One payment at a time per tenant and utility, so two never take the same months
+  -- One payment at a time per tenant and utility, so two never take the same days
   perform pg_advisory_xact_lock(hashtext('utility:' || u.id::text || ':' || t.id::text));
-  v_periods := public.utility_free_months(u.id, t.id, v_months);
+  v_covers := public.utility_take_days(u.id, t.id, v_days::int);
+  -- The months those days touch
+  select coalesce(array_agg(m order by m), '{}') into v_periods
+  from (
+    select distinct to_char(g, 'YYYY-MM') as m
+    from unnest(v_covers) c
+    cross join lateral generate_series(
+      date_trunc('month', split_part(c, '/', 1)::date::timestamp), split_part(c, '/', 2)::date::timestamp, interval '1 month'
+    ) g
+  ) s;
 
   insert into public.utility_payments (
-    utility_id, landlord_id, tenant_id, utility_name, amount, periods, method, network, payer_phone, note,
+    utility_id, landlord_id, tenant_id, utility_name, amount, periods, covers, days, method, network, payer_phone, note,
     paid_on, status, submitted_by, submitted_role, reviewed_by, reviewed_role, reviewed_at
   ) values (
-    u.id, u.landlord_id, t.id, u.name, v_amount, v_periods, v_method, v_network, v_phone, v_note,
+    u.id, u.landlord_id, t.id, u.name, v_amount, v_periods, v_covers, v_days::int, v_method, v_network, v_phone, v_note,
     public.kampala_today(), v_status, me, v_role,
     case when v_status = 'confirmed' then me end,
     case when v_status = 'confirmed' then 'landlord' end,
@@ -419,25 +518,26 @@ begin
     insert into public.staff_notifications (user_id, type, title, body, url)
     values (u.landlord_id, 'utility', 'Utility payment to confirm',
       format('%s says they paid %s for %s (%s) by %s%s%s. Check it, then confirm it.',
-        t.full_name, public.ugx(v_amount), u.name, public.utility_months_text(v_periods), v_how,
+        t.full_name, public.ugx(v_amount), u.name, public.utility_covers_text(v_covers), v_how,
         coalesce(' from ' || v_phone, ''), coalesce(' · ' || v_house, '')),
       '/landlord/utilities/payment/' || v_id::text);
     insert into public.notifications (landlord_id, tenant_id, type, title, body)
     values (u.landlord_id, t.id, 'utility', 'Utility payment sent',
       format('Your %s payment of %s for %s (%s) was sent to your landlord. It counts as soon as they confirm it.',
-        v_how, public.ugx(v_amount), u.name, public.utility_months_text(v_periods)));
+        v_how, public.ugx(v_amount), u.name, public.utility_covers_text(v_covers)));
   else
     -- The landlord does not say how it was paid: no way of paying is named
     insert into public.notifications (landlord_id, tenant_id, type, title, body)
     values (u.landlord_id, t.id, 'utility', 'Utility payment recorded',
       format('Your landlord recorded your payment of %s for %s (%s). Your receipt is on the Utilities page, under Payments.',
-        public.ugx(v_amount), u.name, public.utility_months_text(v_periods)));
+        public.ugx(v_amount), u.name, public.utility_covers_text(v_covers)));
   end if;
 
-  return json_build_object('id', v_id, 'periods', to_json(v_periods), 'amount', v_amount, 'status', v_status);
+  return json_build_object('id', v_id, 'covers', to_json(v_covers), 'days', v_days, 'periods', to_json(v_periods),
+    'amount', v_amount, 'status', v_status);
 end $$;
-revoke execute on function public.submit_utility_payment(uuid, int, text, text, text, text, uuid, bigint) from public, anon;
-grant execute on function public.submit_utility_payment(uuid, int, text, text, text, text, uuid, bigint) to authenticated;
+revoke execute on function public.submit_utility_payment(uuid, bigint, text, text, text, text, uuid) from public, anon;
+grant execute on function public.submit_utility_payment(uuid, bigint, text, text, text, text, uuid) to authenticated;
 
 -- ── Landlord: confirm or turn down a tenant's payment ──
 create or replace function public.confirm_utility_payment(p_id uuid) returns void
@@ -459,7 +559,7 @@ begin
   values (c.landlord_id, c.tenant_id, 'utility', 'Utility payment confirmed',
     format('Your %s payment of %s for %s (%s) made on %s has been received and confirmed by your landlord. Your receipt is on the Utilities page, under Payments.',
       public.utility_method_text(c.method, c.network), public.ugx(c.amount), c.utility_name,
-      public.utility_months_text(c.periods), to_char(c.paid_on, 'FMDD FMMonth YYYY')));
+      public.utility_covers_text(coalesce(c.covers, public.utility_month_covers(c.periods))), to_char(c.paid_on, 'FMDD FMMonth YYYY')));
 end $$;
 revoke execute on function public.confirm_utility_payment(uuid) from public, anon;
 grant execute on function public.confirm_utility_payment(uuid) to authenticated;

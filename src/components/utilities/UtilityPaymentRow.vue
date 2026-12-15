@@ -4,7 +4,7 @@ import { ImageDown, Loader2, ChevronRight, Clock, Check, X, Ban } from '@lucide/
 import { useRentalStore } from '@/stores/rental'
 import { useAuthStore } from '@/stores/auth'
 import { formatUGX } from '@/utils/format'
-import { periodDates, utilityPaidWith, utilityPaymentLink, PAYMENT_STATUS } from '@/utils/utilityMonths'
+import { coverText, utilityPaidWith, utilityPaymentLink, PAYMENT_STATUS } from '@/utils/utilityMonths'
 import UtilityIcon from './UtilityIcon.vue'
 
 // One utility payment in a list. Tap → its own full page (views/UtilityPaymentView.vue).
@@ -46,7 +46,7 @@ const ICON = { pending: Clock, confirmed: Check, rejected: X, cancelled: Ban }
           {{ formatUGX(p.amount) }} <span class="font-medium text-slate-500">· {{ title }}</span>
         </span>
         <span v-if="line" class="block truncate text-xs text-slate-500">{{ line }}</span>
-        <span class="block truncate text-xs text-slate-500 tabular-nums" data-dates>{{ periodDates(p.periods, true) }}</span>
+        <span class="block truncate text-xs text-slate-500 tabular-nums" data-dates>{{ coverText(p, true) }}</span>
         <span v-if="landlordName" class="block truncate text-[11px] text-slate-400">{{ landlordName }}</span>
       </span>
       <span class="up-pill shrink-0" :class="`up-${status.tone}`">{{ status.label }}</span>

@@ -102,6 +102,7 @@ const UPDATE = [
   '77_receipt_saved_agreement_photos.sql',
   '78_report_reminders.sql',
   '79_utilities.sql',
+  '80_agreement_pages_pdf.sql',
 ]
 const updateHeader = `-- ============================================================================
 -- Renta UG · update an EXISTING database (GENERATED, do not edit, run \`npm run db:bundle\`)

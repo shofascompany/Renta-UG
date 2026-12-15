@@ -3,21 +3,26 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft, Smartphone, Landmark, Banknote, Check, ChevronDown, Users, Building2, Home, Info, Pause, Play, Search, X,
-  BellRing, Minus, CheckCircle2, CircleDashed, MapPin, Plus,
+  BellRing, Minus, CheckCircle2, CircleDashed, MapPin, Plus, Repeat,
 } from '@lucide/vue'
 import { useRentalStore, naturalCompare } from '@/stores/rental'
 import { askConfirm } from '@/composables/useConfirm'
 import { flashOn } from '@/lib/flash'
 import { now } from '@/lib/now'
 import { searcher } from '@/lib/search'
-import { suggestUtilities, utilityApplies, utilityLook, kampalaMonth, monthLong, monthStartText } from '@/lib/utilities'
+import {
+  suggestUtilities, utilityApplies, utilityLook, kampalaDay, fullDate, FREQUENCIES, frequencyOf, perText, minUtilityAmount,
+  daysFor, durationText,
+} from '@/lib/utilities'
 import { formatUGX, millionsUGX } from '@/utils/format'
+import BaseSelect from '@/components/BaseSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PayAccountsModal from '@/components/PayAccountsModal.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 
 // Add a utility (/landlord/utilities/new, ?name=Water starts with that name) or change one (/landlord/utilities/:id/edit),
-// as a full page in five parts: what it is, the amount, how tenants pay, who pays, a note (and on / paused when editing).
+// as a full page in five parts: what it is, the amount and how often it is paid (every day, week, month, 3 months,
+// 6 months or year), how tenants pay, who pays, a note (and on / paused when editing).
 // Beside it (under it on a phone) is what tenants will see: their utility card and the message they get when it is
 // saved, word for word as the database writes it (database/79, save_utility). Saving opens the utility's own page.
 //
@@ -38,11 +43,12 @@ const METHOD_OF = Object.fromEntries(METHODS.map((m) => [m.id, m]))
 const editing = computed(() => Boolean(props.id))
 const utility = computed(() => (props.id ? (rental.utilityById(props.id) ?? null) : null))
 const detailPath = computed(() => `/landlord/utilities/${props.id}`)
-const month = computed(() => kampalaMonth(now.value))
+const today = computed(() => kampalaDay(now.value))
 
 // ── The form ──
 const name = ref('')
 const amountText = ref('')
+const frequency = ref('monthly') // how often the amount is paid
 const methods = ref(['mobile_money', 'cash'])
 const scope = ref('all') // all | some
 const rentalIds = ref([])
@@ -65,6 +71,7 @@ const snapshot = () =>
   JSON.stringify([
     name.value.trim(),
     amount.value,
+    frequency.value,
     [...methods.value].sort(),
     scope.value,
     scope.value === 'some' ? [...rentalIds.value].sort() : [],
@@ -82,6 +89,7 @@ function fill() {
   const preset = typeof route.query.name === 'string' ? route.query.name.trim().slice(0, 60) : ''
   name.value = u?.name ?? preset
   amountText.value = u ? Number(u.amount).toLocaleString('en-UG') : ''
+  frequency.value = frequencyOf(u).value
   methods.value = u ? [...u.methods] : ['mobile_money', 'cash']
   const rIds = u?.rentalIds ?? []
   const pIds = u?.propertyIds ?? []
@@ -149,12 +157,33 @@ function parts(label) {
   return i < 0 ? [label, '', ''] : [label.slice(0, i), label.slice(i, i + q.length), label.slice(i + q.length)]
 }
 
-// ── 2. Amount: written with commas as it is typed ──
+// ── 2. Amount (written with commas as it is typed), and how often it is paid ──
 function onAmount(e) {
   const digits = String(e.target.value).replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '').slice(0, 9)
   amountText.value = digits ? Number(digits).toLocaleString('en-UG') : ''
 }
-const QUICK = [5000, 10000, 20000, 30000, 50000]
+const freq = computed(() => frequencyOf({ frequency: frequency.value }))
+const per = computed(() => freq.value.per) // "a month", "a week", "every 3 months"
+const every = computed(() => freq.value.label.toLowerCase()) // "every month"
+const minAmount = computed(() => minUtilityAmount(frequency.value))
+const FREQ_OPTIONS = FREQUENCIES.map((f) => ({ value: f.value, label: f.label, hint: f.days === 1 ? '1 day' : `${f.days} days` }))
+const QUICK_FOR = {
+  daily: [500, 1000, 1500, 2000, 5000],
+  weekly: [2000, 5000, 7000, 10000, 20000],
+  monthly: [5000, 10000, 20000, 30000, 50000],
+  quarterly: [15000, 30000, 60000, 90000, 150000],
+  half_yearly: [30000, 60000, 120000, 180000, 300000],
+  yearly: [60000, 120000, 240000, 360000, 600000],
+}
+const QUICK = computed(() => QUICK_FOR[frequency.value] ?? QUICK_FOR.monthly)
+// Tenants pay any amount. An example: what one and a half times the amount pays for ("UGX 45,000 pays for 1 month 15 days")
+const example = computed(() => {
+  if (amount.value < minAmount.value || amount.value > 50_000_000) return null
+  const u = { amount: amount.value, frequency: frequency.value }
+  const money = freq.value.days === 1 ? amount.value * 3 : Math.round((amount.value * 1.5) / 100) * 100
+  const days = daysFor(u, money)
+  return days ? { money, text: durationText(days, u) } : null
+})
 
 // ── 3. How tenants pay ──
 function toggleMethod(id) {
@@ -252,7 +281,7 @@ const payers = computed(() =>
         .filter((t) => utilityApplies(draft.value, rental.propertyById(t.propertyId)))
         .sort((a, b) => naturalCompare(rental.placeName(a.propertyId), rental.placeName(b.propertyId))),
 )
-const monthly = computed(() => (amount.value >= 100 ? amount.value * payers.value.length : 0))
+const inAll = computed(() => (amount.value >= minAmount.value ? amount.value * payers.value.length : 0)) // each period
 const allTenants = computed(() => rental.currentTenants.length)
 // What is ticked, in words: "1 whole rental · 3 rooms · 2 houses"
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -279,14 +308,14 @@ const avatarStyle = (n) => ({ background: AVATAR[[...String(n ?? '')].reduce((s,
 const dup = computed(() => displayName.value.length >= 2 && taken.value.some((n) => sameAs(n, name.value))) // told at once
 const errors = computed(() => ({
   name: displayName.value.length < 2 ? 'Enter the name of the utility.' : displayName.value.length > 60 ? 'Use 60 letters or fewer.' : taken.value.some((n) => sameAs(n, name.value)) ? `You already have ${displayName.value}.` : '',
-  amount: amount.value < 100 ? 'Enter the amount each tenant pays a month (at least UGX 100).' : amount.value > 50_000_000 ? 'That amount is too large.' : '',
+  amount: amount.value < minAmount.value ? `Enter the amount each tenant pays ${per.value} (at least ${formatUGX(minAmount.value)}).` : amount.value > 50_000_000 ? 'That amount is too large.' : '',
   methods: methods.value.length ? '' : 'Choose at least one way to pay.',
   scope: nonePicked.value ? 'Tick at least one house, room or rental, or choose Every tenant.' : '',
 }))
 const valid = computed(() => Object.values(errors.value).every((e) => !e))
 const steps = computed(() => [
   { key: 'name', label: 'Name', done: !errors.value.name },
-  { key: 'amount', label: 'Amount a month', done: !errors.value.amount },
+  { key: 'amount', label: 'Amount and how often', done: !errors.value.amount },
   { key: 'methods', label: 'Ways to pay', done: !errors.value.methods },
   { key: 'scope', label: 'Who pays it', done: !errors.value.scope },
 ])
@@ -294,16 +323,21 @@ const left = computed(() => steps.value.filter((s) => !s.done).length)
 const bad = (key) => (touched.value && errors.value[key] ? 'true' : undefined)
 
 // ── What tenants see: the message the database sends when this is saved (save_utility, database/79) ──
-const money = computed(() => (amount.value >= 100 ? formatUGX(amount.value) : 'UGX …'))
+const money = computed(() => (amount.value >= minAmount.value ? formatUGX(amount.value) : 'UGX …'))
 const notice = computed(() => {
   if (!active.value) return null
   const n = displayName.value || 'This utility'
-  const from = monthStartText(month.value)
-  if (!editing.value) return { title: 'New utility', body: `Your landlord added ${n}: ${money.value} a month, from ${from}. You can pay it on the Utilities page.` }
+  const from = fullDate(today.value)
+  if (!editing.value) return { title: 'New utility', body: `Your landlord added ${displayName.value || 'a utility'}: ${money.value} ${per.value}, from ${from}. You can pay it on the Utilities page.` }
   const u = utility.value
   if (!u) return null
-  if (!u.active) return { title: 'Utility on again', body: `${n} is on again: ${money.value} a month, from ${from}. You can pay it on the Utilities page.` }
-  if (amount.value !== u.amount) return { title: 'Utility amount changed', body: `${n} is now ${money.value} a month (it was ${formatUGX(u.amount)}). Months you already paid for are not affected.` }
+  if (!u.active) return { title: 'Utility on again', body: `${n} is on again: ${money.value} ${per.value}, from ${from}. You can pay it on the Utilities page.` }
+  if (amount.value !== u.amount || frequency.value !== frequencyOf(u).value) {
+    return {
+      title: amount.value !== u.amount ? 'Utility amount changed' : 'Utility changed',
+      body: `${n} is now ${money.value} ${per.value} (it was ${formatUGX(u.amount)} ${perText(u)}). Days you already paid for are not affected.`,
+    }
+  }
   return null
 })
 const toldText = computed(() => {
@@ -328,6 +362,7 @@ async function save() {
       id: props.id || null,
       name: displayName.value,
       amount: amount.value,
+      frequency: frequency.value,
       methods: METHODS.map((m) => m.id).filter((m) => methods.value.includes(m)),
       rentalIds: draft.value.rentalIds,
       propertyIds: draft.value.propertyIds,
@@ -419,24 +454,24 @@ watch(
           <div class="min-w-0 flex-1">
             <p class="text-xs font-semibold tracking-[0.14em] text-white/70 uppercase">{{ editing ? 'Edit utility' : 'Add a utility' }}</p>
             <h1 class="mt-1 truncate text-[1.5rem] leading-tight font-bold tracking-tight sm:text-3xl">{{ displayName || 'Name your utility' }}</h1>
-            <p class="mt-1 text-sm text-white/80">{{ editing ? 'Change it here. Tenants are told when what they pay changes.' : 'Tenants pay it every month on top of rent, and get a receipt.' }}</p>
+            <p class="mt-1 text-sm text-white/80">{{ editing ? 'Change it here. Tenants are told when what they pay changes.' : `Tenants pay it ${every} on top of rent, and get a receipt.` }}</p>
           </div>
         </div>
         <div class="uf-stats mt-5">
           <div class="hero-stat uf-stat">
             <p class="hero-stat-label">Each tenant</p>
-            <p class="uf-stat-value tabular-nums">{{ amount >= 100 ? amount.toLocaleString('en-UG') : '—' }}</p>
-            <p class="uf-stat-sub">UGX a month</p>
+            <p class="uf-stat-value tabular-nums">{{ amount >= minAmount ? amount.toLocaleString('en-UG') : '—' }}</p>
+            <p class="uf-stat-sub" data-hero-per>UGX {{ per }}</p>
           </div>
           <div class="hero-stat uf-stat">
             <p class="hero-stat-label">Pay it</p>
             <p class="uf-stat-value tabular-nums" data-hero-payers>{{ payers.length }}</p>
             <p class="uf-stat-sub">tenant{{ payers.length === 1 ? '' : 's' }} now</p>
           </div>
-          <div class="hero-stat uf-stat" :title="monthly ? formatUGX(monthly) : ''">
+          <div class="hero-stat uf-stat" :title="inAll ? formatUGX(inAll) : ''">
             <p class="hero-stat-label">In all</p>
-            <p class="uf-stat-value tabular-nums">{{ monthly ? millionsUGX(monthly) : '—' }}</p>
-            <p class="uf-stat-sub">UGX a month</p>
+            <p class="uf-stat-value tabular-nums">{{ inAll ? millionsUGX(inAll) : '—' }}</p>
+            <p class="uf-stat-sub">UGX {{ per }}</p>
           </div>
         </div>
       </section>
@@ -501,21 +536,28 @@ watch(
             <header class="uf-head">
               <span class="uf-num" :class="!errors.amount && 'uf-num-done'"><Check v-if="!errors.amount" class="size-4" stroke-width="3" /><template v-else>2</template></span>
               <div class="min-w-0">
-                <h2 class="uf-title"><label for="ut-amount">How much a month?</label></h2>
-                <p class="uf-sub">What each tenant pays every month.</p>
+                <h2 class="uf-title">How much, and how often?</h2>
+                <p class="uf-sub">What each tenant pays, and how often they pay it.</p>
               </div>
             </header>
+            <label class="label" for="ut-frequency">How often is it paid?</label>
+            <BaseSelect id="ut-frequency" v-model="frequency" :options="FREQ_OPTIONS" :icon="Repeat" :search-from="99" data-frequency />
+            <label class="label mt-3.5" for="ut-amount">Amount</label>
             <div class="ut-money">
               <span class="ut-cur">UGX</span>
               <input id="ut-amount" ref="amountBox" :value="amountText" class="ut-amount tabular-nums" inputmode="numeric" placeholder="0" autocomplete="off" data-cap="off" @input="onAmount" />
-              <span class="ut-per">a month</span>
+              <span class="ut-per" data-per>{{ per }}</span>
             </div>
             <div class="mt-2.5 flex flex-wrap gap-1.5">
               <button v-for="v in QUICK" :key="v" type="button" class="ut-chip" :class="amount === v && 'ut-chip-on'" @click="amountText = v.toLocaleString('en-UG')">{{ v.toLocaleString('en-UG') }}</button>
             </div>
             <p v-if="touched && errors.amount" class="field-error mt-1.5">{{ errors.amount }}</p>
-            <p v-else-if="amount >= 100 && payers.length" class="mt-2 text-xs text-slate-500">
-              {{ formatUGX(amount) }} × {{ plural(payers.length, 'tenant') }} = <strong class="text-slate-800">{{ formatUGX(monthly) }}</strong> a month
+            <p v-else-if="amount >= minAmount && payers.length" class="mt-2 text-xs text-slate-500">
+              {{ formatUGX(amount) }} × {{ plural(payers.length, 'tenant') }} = <strong class="text-slate-800">{{ formatUGX(inAll) }}</strong> {{ per }}
+            </p>
+            <p v-if="example" class="ut-tip mt-2.5" data-frequency-example>
+              <Info class="mt-px size-3.5 shrink-0" />
+              <span>Tenants can pay any amount: the days it pays for are worked out for them. {{ formatUGX(example.money) }} pays for {{ example.text }}.</span>
             </p>
           </section>
 
@@ -693,7 +735,7 @@ watch(
                 <span v-else class="uf-ava uf-ava-empty"><Users class="size-3.5" /></span>
                 <div class="min-w-0 flex-1">
                   <p class="text-sm font-semibold text-slate-900" data-payers-count>
-                    {{ nonePicked ? 'Nobody pays it yet' : payers.length ? `${plural(payers.length, 'tenant')} pay${payers.length === 1 ? 's' : ''} it now` : 'No tenant pays it now' }}<template v-if="monthly"> · <span class="text-brand-700 tabular-nums">{{ formatUGX(monthly) }}</span> a month</template>
+                    {{ nonePicked ? 'Nobody pays it yet' : payers.length ? `${plural(payers.length, 'tenant')} pay${payers.length === 1 ? 's' : ''} it now` : 'No tenant pays it now' }}<template v-if="inAll"> · <span class="text-brand-700 tabular-nums">{{ formatUGX(inAll) }}</span> {{ per }}</template>
                   </p>
                   <p class="text-xs text-slate-500">
                     <template v-if="nonePicked">Tick the places that pay it.</template>
@@ -729,8 +771,8 @@ watch(
             <button v-if="editing" type="button" class="ut-switch mt-3" :class="active ? 'ut-switch-on' : 'ut-switch-off'" :aria-pressed="active" data-active-switch @click="active = !active">
               <span class="ut-switch-ico"><component :is="active ? Play : Pause" class="size-4" /></span>
               <span class="min-w-0 flex-1 text-left">
-                <span class="block text-sm font-semibold">{{ active ? 'On: tenants pay it every month' : 'Paused: nobody pays it' }}</span>
-                <span class="block text-xs opacity-75">{{ active ? 'Tap to pause it' : 'Tap to turn it on again (tenants pay from this month)' }}</span>
+                <span class="block text-sm font-semibold">{{ active ? `On: tenants pay it ${every}` : 'Paused: nobody pays it' }}</span>
+                <span class="block text-xs opacity-75">{{ active ? 'Tap to pause it' : 'Tap to turn it on again (tenants pay from today)' }}</span>
               </span>
               <span class="ut-knob" aria-hidden="true"><span /></span>
             </button>
@@ -757,11 +799,11 @@ watch(
                   <UtilityIcon :name="displayName" />
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-[15px] font-bold text-slate-900">{{ displayName || 'Your utility' }}</p>
-                    <p class="text-sm font-semibold text-slate-700 tabular-nums">{{ money }} <span class="font-medium text-slate-400">a month</span></p>
+                    <p class="text-sm font-semibold text-slate-700 tabular-nums">{{ money }} <span class="font-medium text-slate-400">{{ per }}</span></p>
                   </div>
                   <span class="uf-due" :class="!active && 'uf-due-off'">{{ active ? 'To pay' : 'Paused' }}</span>
                 </div>
-                <p class="mt-2.5 text-xs text-slate-500">{{ active ? `For ${monthLong(month)}` : 'Nothing to pay while it is paused' }}</p>
+                <p class="mt-2.5 text-xs text-slate-500">{{ active ? `Paid ${every}, any amount at a time` : 'Nothing to pay while it is paused' }}</p>
                 <div v-if="methods.length" class="mt-2 flex flex-wrap gap-1.5">
                   <span v-for="m in METHODS.filter((x) => methods.includes(x.id))" :key="m.id" class="uf-way"><component :is="m.icon" class="size-3" /> {{ m.label }}</span>
                 </div>
@@ -791,7 +833,7 @@ watch(
         <div class="mx-auto flex max-w-5xl items-center gap-3 px-4">
           <div class="min-w-0 flex-1">
             <p class="text-[11px] font-semibold tracking-wide uppercase" :class="left ? 'text-slate-400' : 'text-emerald-600'">{{ left ? `${left} step${left === 1 ? '' : 's'} left` : 'Ready to save' }}</p>
-            <p class="truncate text-[15px] font-bold text-slate-900 tabular-nums">{{ monthly ? `${formatUGX(monthly)} a month` : amount >= 100 ? `${formatUGX(amount)} each` : displayName || 'New utility' }}</p>
+            <p class="truncate text-[15px] font-bold text-slate-900 tabular-nums">{{ inAll ? `${formatUGX(inAll)} ${per}` : amount >= minAmount ? `${formatUGX(amount)} each` : displayName || 'New utility' }}</p>
           </div>
           <button type="submit" form="utility-form" class="btn-primary h-12 shrink-0 rounded-2xl px-6 text-[15px]" :data-busy="busy" :disabled="busy" data-utility-save-bar>
             {{ busy ? 'Saving…' : editing ? 'Save' : 'Add utility' }}
@@ -861,6 +903,7 @@ html.dark .ut-opt:hover, html.dark .ut-opt-hi { background: #161616; }
 .ut-chip { height: 2rem; border-radius: 9999px; padding: 0 0.8rem; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-600); background: var(--color-slate-100); transition: background-color 0.15s ease, color 0.15s ease; }
 .ut-chip:hover { background: var(--color-slate-200); }
 .ut-chip-on { color: var(--color-brand-700); background: var(--color-brand-50); box-shadow: inset 0 0 0 1px var(--color-brand-200); }
+.ut-tip { display: flex; align-items: flex-start; gap: 0.45rem; border-radius: 0.85rem; padding: 0.55rem 0.75rem; font-size: 0.75rem; line-height: 1.5; color: var(--color-brand-800); background: var(--color-brand-50); }
 
 /* 3. Ways to pay */
 .ut-method { position: relative; display: flex; align-items: center; gap: 0.75rem; border-radius: 1rem; padding: 0.75rem 0.85rem; color: var(--color-slate-700); background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease, background-color 0.15s ease, transform 0.12s ease; }

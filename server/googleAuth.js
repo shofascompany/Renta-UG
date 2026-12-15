@@ -8,6 +8,9 @@
 //   POST /api/auth/google/capture { credential }         + signed in → { email, ticket }
 //        a tenant finishing the account their landlord set up: Google gives (and has verified) their email. Nothing is
 //        saved here; the account is finished with that email and a password, then Google is linked with the ticket.
+//   POST /api/auth/google/room    { code, credential }   → { status: 'signed_in', tokenHash }
+//                                                        or { status: 'link_required', email, ticket } | { status: 'changed' }
+//        a room's sign-in page (RoomSignInView): opens only for the tenant who lives in that room (see roomSignIn below).
 //
 // · The Google ID token ("credential") is checked HERE, never trusted from the browser: Google's signature, expiry,
 //   issuer, audience (= GOOGLE_CLIENT_ID) and a verified email. Each token works once. It is never logged or stored
@@ -25,6 +28,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
 import { HttpError, requireUserProfile } from './admin.js'
 import { nameFromEmail } from './signup.js'
+import { tenantOfRoom } from './room.js'
 import { isNetworkError, NETWORK_MESSAGE } from '../src/lib/retryFetch.js'
 
 const ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com'])
@@ -38,6 +42,7 @@ const CLOCK_SKEW_S = 60
 const FAILED = 'Google sign-in did not work. Please try again, or use your email.'
 const NOT_CONFIRMED = 'Google could not confirm your sign-in, or it has expired. Please try again.'
 const NEEDS_DB = 'This needs a database update: run database/update_existing.sql in Supabase.'
+const NOT_THE_TENANT = "This Google account is not the account of this room's tenant. Only the tenant who lives here can sign in here."
 const normal = (v) => String(v ?? '').trim().toLowerCase()
 const sha256 = (v) => createHash('sha256').update(v).digest('hex')
 
@@ -299,6 +304,46 @@ async function signIn(db, body, ctx) {
   return { status: 'created', tokenHash: await oneTimeToken(db, g.email) }
 }
 
+// A room's QR code, and the room already has a tenant with an account (RoomSignInView): Continue with Google opens it
+// only for that tenant, the same rule as the password sign-in on that page (server/room.js enterRoom).
+//   · This Google account is linked to the tenant → signed in to their account.
+//   · Linked to nobody, but Google's (verified) email is the tenant's → 'link_required', as at the normal login: they
+//     type their password once on the same page, then Google is linked to their account (never merged by email alone).
+//   · Any other Google account → refused, and nobody is signed in. The answer says only "not the tenant".
+//   · 'changed': the code is wrong (counted against the connection) or nobody with an account lives there any more.
+// No per-room lock here (unlike passwords): a Google sign-in can't be guessed, and a stranger's own Google account
+// must never be able to lock the tenant out.
+async function roomSignIn(db, body, ip, ctx) {
+  const g = await ctx.verify(body?.credential)
+  await useTokenOnce(db, body.credential, g.exp)
+  const room = await tenantOfRoom(db, body?.code, ip)
+  if (!room) return { status: 'changed' }
+
+  const linked = await identityBySub(db, g.sub)
+  if (linked && linked.user_id !== room.userId) throw new HttpError(403, NOT_THE_TENANT)
+  const profile = await profileById(db, room.userId)
+  if (!profile) throw new HttpError(500, FAILED)
+  if (!linked && normal(profile.email) !== g.email) throw new HttpError(403, NOT_THE_TENANT)
+
+  // From here on it is the tenant themself
+  assertAllowed(profile)
+  if (linked) {
+    await db
+      .from('google_identities')
+      .update({ google_email: g.email, email_verified: true, picture_url: g.picture, last_login_at: new Date().toISOString() })
+      .eq('user_id', profile.id)
+    await keepPicture(db, profile, g.picture)
+    return { status: 'signed_in', tokenHash: await oneTimeToken(db, profile.email) }
+  }
+  if (profile.must_change_password) {
+    throw new HttpError(409, 'Your account is not set up yet. Log in with your email first and create your password. After that you can use Google.')
+  }
+  if (await identityOf(db, profile.id)) {
+    throw new HttpError(409, 'Your Renta account is linked to a different Google account. Use that one, or sign in with your email and password.')
+  }
+  return { status: 'link_required', email: profile.email, ticket: makeTicket(g, ctx.secret) }
+}
+
 // Signed in already (just logged in with the password, or from Settings): link Google to THIS account.
 async function link(db, user, body, ctx) {
   let g
@@ -382,6 +427,10 @@ export async function googleAuth(db, step, req) {
     if (step === 'sign-in') {
       await rateLimit(db, req.ip)
       return await signIn(db, req.body, ctx)
+    }
+    if (step === 'room') {
+      await rateLimit(db, req.ip)
+      return await roomSignIn(db, req.body, req.ip, ctx)
     }
     if (step === 'link' || step === 'unlink' || step === 'capture') {
       const { user, profile } = await requireUserProfile(db, req.authorization)

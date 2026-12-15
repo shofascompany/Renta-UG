@@ -4,15 +4,15 @@ import { Smartphone, Landmark, Banknote, Users, CalendarDays, Clock, Check, Circ
 import { useRentalStore } from '@/stores/rental'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { now } from '@/lib/now'
-import { utilityState, monthCount, monthLong, kampalaMonth, payersText, fullDate, periodDates, monthStartText, monthEndText } from '@/lib/utilities'
+import { utilityState, kampalaMonth, payersText, fullDate, rangesText, durationText, frequencyOf, perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from './UtilityIcon.vue'
 import UtilityPaymentRow from './UtilityPaymentRow.vue'
 
-// Everything about one utility: this month (who paid, who is waiting, who has not paid), every payment with its
+// Everything about one utility: where each tenant stands today (paid up, waiting, not paid), every payment with its
 // receipt (tap one → its own page), and its settings. The landlord's page adds its own buttons around it; the main
-// admin only reads. Dates are in full, with the year: "Paid up to 31 Dec 2026", "Owed from 1 October 2026".
+// admin only reads. Dates are in full, with the year: "Paid up to 14 Jan 2027", "Owed from 1 October 2026".
 const props = defineProps({ utility: { type: Object, required: true } })
 const rental = useRentalStore()
 
@@ -22,7 +22,7 @@ const METHODS = { mobile_money: ['Mobile money', Smartphone], bank: ['Bank', Lan
 const whoPays = computed(() => payersText(u.value, { rentalName: (id) => rental.rentalById(id)?.name, placeName: (id) => rental.placeName(id) }))
 const payments = computed(() => rental.utilityPaymentsFor(u.value.id))
 
-// Each tenant who pays it, and where they stand this month
+// Each tenant who pays it, and where they stand today
 const RANK = { due: 0, waiting: 1, later: 2, paid: 3, off: 4 }
 const rows = computed(() => {
   const at = now.value
@@ -32,16 +32,16 @@ const rows = computed(() => {
       const mine = payments.value.filter((p) => p.tenantId === t.id)
       const s = utilityState(u.value, t, mine, at)
       const last = mine.find((p) => p.status === 'confirmed')
-      return { t, s, last, upTo: [...s.paid].sort().at(-1) ?? null, owed: s.owed.length * u.value.amount }
+      return { t, s, last, owed: s.owedAmount }
     })
-    .sort((a, b) => RANK[a.s.thisMonth] - RANK[b.s.thisMonth] || b.owed - a.owed || a.t.name.localeCompare(b.t.name))
+    .sort((a, b) => RANK[a.s.now] - RANK[b.s.now] || b.owed - a.owed || a.t.name.localeCompare(b.t.name))
 })
 const stats = computed(() => {
   const confirmed = payments.value.filter((p) => p.status === 'confirmed')
   return {
     payers: rows.value.length,
-    paid: rows.value.filter((r) => r.s.thisMonth === 'paid').length,
-    waiting: rows.value.filter((r) => r.s.thisMonth === 'waiting').length,
+    paid: rows.value.filter((r) => r.s.now === 'paid').length,
+    waiting: rows.value.filter((r) => r.s.now === 'waiting').length,
     owed: rows.value.reduce((s, r) => s + r.owed, 0),
     monthIn: confirmed.filter((p) => String(p.paidOn).slice(0, 7) === month.value).reduce((s, p) => s + p.amount, 0),
     allIn: confirmed.reduce((s, p) => s + p.amount, 0),
@@ -49,7 +49,7 @@ const stats = computed(() => {
   }
 })
 const initials = (name) => String(name ?? '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
-const startMonth = computed(() => String(u.value.startsOn ?? '').slice(0, 7))
+const startDay = computed(() => String(u.value.startsOn ?? '').slice(0, 10))
 
 const { saving, saveUtility } = useReceiptDownload()
 const receiptError = ref('')
@@ -74,10 +74,10 @@ async function downloadOnce(p) {
             <span class="ud-state" :class="u.active ? 'ud-state-on' : 'ud-state-off'">
               <component :is="u.active ? Check : Pause" class="size-3" stroke-width="3" /> {{ u.active ? 'On' : 'Paused' }}
             </span>
-            <span v-if="startMonth" class="text-xs text-slate-500">since {{ monthStartText(startMonth) }}</span>
+            <span v-if="startDay" class="text-xs text-slate-500">since {{ fullDate(startDay) }}</span>
           </p>
           <h1 class="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-[1.75rem]">{{ u.name }}</h1>
-          <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ formatUGX(u.amount) }} <span class="text-sm font-medium text-slate-500">a month</span></p>
+          <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ formatUGX(u.amount) }} <span class="text-sm font-medium text-slate-500">{{ perText(u) }}</span></p>
         </div>
       </div>
       <div class="mt-4 flex flex-wrap gap-1.5">
@@ -91,7 +91,7 @@ async function downloadOnce(p) {
     <div class="rise grid grid-cols-2 gap-2.5 sm:grid-cols-4" style="--d: 40ms">
       <div class="ud-stat">
         <span class="ud-stat-ico bg-emerald-50 text-emerald-700"><CalendarCheck class="size-4" /></span>
-        <span class="ud-stat-label">Paid this month</span>
+        <span class="ud-stat-label">Paid up to date</span>
         <span class="ud-stat-value">{{ stats.paid }}<span class="text-sm font-semibold text-slate-400"> / {{ stats.payers }}</span></span>
       </div>
       <div class="ud-stat">
@@ -111,18 +111,18 @@ async function downloadOnce(p) {
       </div>
     </div>
 
-    <!-- This month, tenant by tenant -->
+    <!-- Today, tenant by tenant -->
     <section class="rise" style="--d: 80ms">
-      <h2 class="section-title">{{ monthLong(month) }} · tenants</h2>
+      <h2 class="section-title">Tenants · today</h2>
       <div class="sheet">
         <ul v-if="rows.length" class="divide-y divide-slate-100">
           <li v-for="r in rows" :key="r.t.id" class="flex items-center gap-3.5 px-4 py-3.5 sm:px-5" :data-payer="r.t.id">
             <span class="relative shrink-0">
-              <span class="icon-disc rounded-full text-xs font-bold" :class="r.s.thisMonth === 'paid' ? 'disc-emerald' : r.s.thisMonth === 'waiting' ? 'disc-amber' : r.s.thisMonth === 'due' ? 'disc-red' : 'disc-slate'">{{ initials(r.t.name) }}</span>
-              <span class="ud-dot" :class="`ud-dot-${r.s.thisMonth}`">
-                <Check v-if="r.s.thisMonth === 'paid'" class="size-3" stroke-width="3" />
-                <Clock v-else-if="r.s.thisMonth === 'waiting'" class="size-3" stroke-width="3" />
-                <CircleAlert v-else-if="r.s.thisMonth === 'due'" class="size-3" stroke-width="3" />
+              <span class="icon-disc rounded-full text-xs font-bold" :class="r.s.now === 'paid' ? 'disc-emerald' : r.s.now === 'waiting' ? 'disc-amber' : r.s.now === 'due' ? 'disc-red' : 'disc-slate'">{{ initials(r.t.name) }}</span>
+              <span class="ud-dot" :class="`ud-dot-${r.s.now}`">
+                <Check v-if="r.s.now === 'paid'" class="size-3" stroke-width="3" />
+                <Clock v-else-if="r.s.now === 'waiting'" class="size-3" stroke-width="3" />
+                <CircleAlert v-else-if="r.s.now === 'due'" class="size-3" stroke-width="3" />
                 <CalendarDays v-else class="size-3" stroke-width="3" />
               </span>
             </span>
@@ -134,12 +134,12 @@ async function downloadOnce(p) {
               </p>
             </div>
             <div class="shrink-0 text-right">
-              <p v-if="r.s.thisMonth === 'paid'" class="ud-pill ud-pill-paid">Paid up to {{ monthEndText(r.upTo, true) }}</p>
-              <p v-else-if="r.s.thisMonth === 'waiting'" class="ud-pill ud-pill-wait">Waiting</p>
-              <p v-else-if="r.s.thisMonth === 'due'" class="ud-pill ud-pill-due">Not paid</p>
-              <p v-else-if="r.s.thisMonth === 'off'" class="ud-pill">Paused</p>
-              <p v-else class="ud-pill">From {{ monthStartText(r.s.first, true) }}</p>
-              <p v-if="r.s.owed.length" class="mt-0.5 text-xs font-semibold text-amber-700 tabular-nums">{{ formatUGX(r.owed) }} · {{ monthCount(r.s.owed.length) }}</p>
+              <p v-if="r.s.now === 'paid'" class="ud-pill ud-pill-paid">Paid up to {{ fullDate(r.s.upTo, true) }}</p>
+              <p v-else-if="r.s.now === 'waiting'" class="ud-pill ud-pill-wait">Waiting</p>
+              <p v-else-if="r.s.now === 'due'" class="ud-pill ud-pill-due">Not paid</p>
+              <p v-else-if="r.s.now === 'off'" class="ud-pill">Paused</p>
+              <p v-else class="ud-pill">From {{ fullDate(r.s.first, true) }}</p>
+              <p v-if="r.s.owedDays" class="mt-0.5 text-xs font-semibold text-amber-700 tabular-nums">{{ formatUGX(r.owed) }} · {{ durationText(r.s.owedDays, u) }}</p>
             </div>
           </li>
         </ul>
@@ -163,16 +163,17 @@ async function downloadOnce(p) {
     <section class="rise" style="--d: 160ms">
       <h2 class="section-title">Details</h2>
       <dl class="sheet divide-y divide-slate-100 text-sm">
-        <div class="ud-row"><dt>Each month</dt><dd class="tabular-nums">{{ formatUGX(u.amount) }} per tenant</dd></div>
+        <div class="ud-row"><dt>Amount</dt><dd class="tabular-nums">{{ formatUGX(u.amount) }} {{ perText(u) }}, per tenant</dd></div>
+        <div class="ud-row"><dt>How often</dt><dd>{{ frequencyOf(u).label }}<span class="block text-xs font-normal text-slate-500">Any amount can be paid: it pays for the days it covers</span></dd></div>
         <div class="ud-row"><dt>Ways to pay</dt><dd>{{ u.methods.map((m) => METHODS[m][0]).join(', ') }}</dd></div>
         <div class="ud-row"><dt>Who pays</dt><dd>{{ whoPays }} · {{ stats.payers }} tenant{{ stats.payers === 1 ? '' : 's' }}</dd></div>
-        <div class="ud-row"><dt>Owed from</dt><dd>{{ monthStartText(startMonth) }}<span class="block text-xs font-normal text-slate-500">or the 1st of the month a tenant moved in, if later</span></dd></div>
+        <div class="ud-row"><dt>Owed from</dt><dd>{{ fullDate(startDay) }}<span class="block text-xs font-normal text-slate-500">or the day a tenant moved in, if later</span></dd></div>
         <div class="ud-row"><dt>Added</dt><dd>{{ fullDate(u.createdAt) }}</dd></div>
         <div v-if="u.updatedAt && u.updatedAt !== u.createdAt" class="ud-row"><dt>Last changed</dt><dd>{{ fullDate(u.updatedAt) }}</dd></div>
         <div v-if="stats.owed" class="ud-row">
           <dt>Not paid</dt>
           <dd class="ud-amber space-y-1">
-            <span v-for="r in rows.filter((x) => x.s.owed.length)" :key="r.t.id" class="block">{{ r.t.name.split(' ')[0] }}: {{ periodDates(r.s.owed, true) }}</span>
+            <span v-for="r in rows.filter((x) => x.s.owedDays)" :key="r.t.id" class="block">{{ r.t.name.split(' ')[0] }}: {{ rangesText(r.s.owed, true) }}</span>
           </dd>
         </div>
       </dl>

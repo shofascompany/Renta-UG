@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Plus, ChevronRight, CheckCircle2, X, Search, HandCoins, Minus, Users, Banknote, Smartphone, Landmark, Pause,
-  ImageDown, Loader2, Check, ChevronDown, Receipt, Clock, Wallet, SlidersHorizontal, Zap,
+  Plus, ChevronRight, CheckCircle2, X, Search, HandCoins, Users, Banknote, Smartphone, Landmark, Pause,
+  ImageDown, Loader2, Check, ChevronDown, Receipt, Clock, Wallet, SlidersHorizontal, Zap, CalendarRange,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
@@ -12,8 +12,8 @@ import { searcher } from '@/lib/search'
 import { now } from '@/lib/now'
 import { prettyPhone } from '@/lib/networks'
 import {
-  UTILITY_SUGGESTIONS, utilityState, nextMonths, monthsLeftToPay, monthCount, monthLong, kampalaMonth, payersText, periodDates,
-  monthEndText, monthStartText, utilityPaidWith, utilityPaymentLink,
+  UTILITY_SUGGESTIONS, utilityState, takeDays, mostToPay, daysFor, amountForDays, durationText, rangesText, coverText,
+  frequencyOf, perText, fullDate, monthLong, kampalaMonth, payersText, utilityPaidWith, utilityPaymentLink,
 } from '@/lib/utilities'
 import { formatUGX, millionsUGX, dayOf } from '@/utils/format'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -23,12 +23,12 @@ import TopTabs from '@/components/utilities/TopTabs.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 import UtilityPaymentRow from '@/components/utilities/UtilityPaymentRow.vue'
 
-// Utilities: water, electricity, garbage collection… that tenants pay every month on top of rent (database/79).
-// Three pages at the top:
-//   Utilities       what the landlord charges, and how this month is going for each (tap one → its own page)
-//   Record payment  tenants' payments waiting to be confirmed, and money received to record (counts at once), as a
-//                   full page in steps: utility → who paid → amount and months → note, with the payment summed up
-//                   beside it (under it on a phone) and Confirm. How it was paid is not asked.
+// Utilities: water, electricity, garbage collection… that tenants pay on top of rent, every day, week, month… as the
+// landlord set (database/79). Three pages at the top:
+//   Utilities       what the landlord charges, and how each is going (tap one → its own page)
+//   Record payment  tenants' payments waiting to be confirmed, and money received to record (counts at once): the
+//                   utility, who paid, the amount (the days it pays for are worked out from it) and a note, then what
+//                   it covers and Confirm. How it was paid is not asked.
 //   Records         every utility payment, by day, each with its receipt (new ones: the one-time green button)
 // A payment opens on its own full page (views/UtilityPaymentView.vue). Dates are in full, with the year.
 const rental = useRentalStore()
@@ -73,10 +73,10 @@ const summaries = computed(() => {
     let owed = 0
     for (const t of payers) {
       const s = utilityState(u, t, byTenant.get(t.id) ?? [], at)
-      if (s.thisMonth === 'paid') paid++
-      else if (s.thisMonth === 'waiting') waiting++
-      else if (s.thisMonth === 'due') due++
-      owed += s.owed.length * u.amount
+      if (s.now === 'paid') paid++
+      else if (s.now === 'waiting') waiting++
+      else if (s.now === 'due') due++
+      owed += s.owedAmount
     }
     const confirmed = pays.filter((p) => p.status === 'confirmed')
     out.set(u.id, {
@@ -116,10 +116,11 @@ const starters = computed(() => {
 })
 
 // ── Record payment: money a tenant handed over or sent ──
+// Only the amount is entered: it pays for whole days of the utility (its amount is for one day, week, month…), the
+// oldest days not paid first, as the database works it out (public.utility_take_days).
 const activeUtilities = computed(() => utilities.value.filter((u) => u.active))
 const recUtility = ref(typeof route.query.utility === 'string' ? route.query.utility : '')
 const recTenant = ref('')
-const recMonths = ref(1)
 const recAmountText = ref('')
 const amountEdited = ref(false)
 const recNote = ref('')
@@ -130,29 +131,63 @@ watch(recPayers, (list) => !list.some((t) => t.id === recTenant.value) && (recTe
 const recT = computed(() => rental.tenantById(recTenant.value) ?? null)
 const recPays = computed(() => (recU.value && recT.value ? rental.utilityPaymentsFor(recU.value.id, recT.value.id) : []))
 const recState = computed(() => (recU.value && recT.value ? utilityState(recU.value, recT.value, recPays.value, now.value) : null))
-const recUpTo = computed(() => (recState.value ? ([...recState.value.paid].sort().at(-1) ?? null) : null))
-const recLeft = computed(() => (recU.value && recT.value ? monthsLeftToPay(recU.value, recT.value, recPays.value, now.value) : 12))
-watch(recLeft, (n) => recMonths.value > Math.max(1, n) && (recMonths.value = Math.max(1, n)))
-const recPeriods = computed(() => (recU.value && recT.value ? nextMonths(recU.value, recT.value, recPays.value, recMonths.value, now.value) : []))
+const recMost = computed(() => (recU.value && recT.value ? mostToPay(recU.value, recT.value, recPays.value, now.value) : null))
 const money = (n) => (n ? Number(n).toLocaleString('en-UG') : '')
-const recAmount = computed(() => Math.round(Number(String(recAmountText.value).replace(/[^\d]/g, '')) || 0))
-const suggestedAmount = computed(() => (recU.value ? recU.value.amount * recMonths.value : 0))
+const recAmount = computed(() => Math.floor(Number(String(recAmountText.value).replace(/[^\d]/g, '')) || 0))
+// One period of the utility ("1 month · UGX 30,000"), and what the tenant owes now
+const onePeriod = computed(() => (recU.value ? { amount: recU.value.amount, text: durationText(frequencyOf(recU.value).days, recU.value) } : null))
+const owedNow = computed(() => recState.value?.owedAmount ?? 0)
+// Filled in until the landlord types: what they owe, else one period (never past a year ahead)
+const suggestedAmount = computed(() => {
+  if (!recU.value) return 0
+  const v = owedNow.value || recU.value.amount
+  return recMost.value && recMost.value.amount < v ? recMost.value.amount : v
+})
 watch(suggestedAmount, (v) => !amountEdited.value && (recAmountText.value = money(v)), { immediate: true })
 function onRecAmount(e) {
   amountEdited.value = true
   const digits = String(e.target.value).replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '').slice(0, 9)
   recAmountText.value = digits ? Number(digits).toLocaleString('en-UG') : ''
 }
+function setAmount(v) {
+  amountEdited.value = true
+  recAmountText.value = money(v)
+}
 function useSuggested() {
   amountEdited.value = false
   recAmountText.value = money(suggestedAmount.value)
 }
-const utilityOptions = computed(() => activeUtilities.value.map((u) => ({ value: u.id, label: u.name, sub: `${formatUGX(u.amount)} a month`, hint: `${formatUGX(u.amount)}/month` })))
+// What the amount pays for: whole days, then which days
+const recDays = computed(() => (recU.value ? daysFor(recU.value, recAmount.value) : 0))
+const recTake = computed(() => (recU.value && recT.value && recDays.value ? takeDays(recU.value, recT.value, recPays.value, recDays.value, now.value) : null))
+// Part of the amount that is less than a day: not counted
+const recLeftover = computed(() => (recU.value && recDays.value ? recAmount.value - amountForDays(recU.value, recDays.value) : 0))
+const recCheck = computed(() => {
+  const u = recU.value
+  if (!u || !recAmount.value) return ''
+  if (recAmount.value > 100_000_000) return 'That amount is too large.'
+  if (!recDays.value) return `${formatUGX(recAmount.value)} does not pay for one day of ${u.name}. Enter at least ${formatUGX(amountForDays(u, 1))}.`
+  if (recTake.value?.tooFar) {
+    const who = recT.value ? firstName(recT.value.id) : 'They'
+    return recMost.value?.days
+      ? `That pays up to ${fullDate(recTake.value.last)}, more than a year ahead. The most ${who} can pay now is ${formatUGX(recMost.value.amount)}.`
+      : `${who} has paid ${u.name} a year ahead already.`
+  }
+  return ''
+})
+// The "It pays for" box: how long, or why it cannot be recorded
+const recPaysText = computed(() => {
+  if (!recAmount.value) return '—'
+  if (!recDays.value) return 'Not enough'
+  if (recCheck.value) return 'Too much'
+  return durationText(recDays.value, recU.value)
+})
+const utilityOptions = computed(() => activeUtilities.value.map((u) => ({ value: u.id, label: u.name, sub: `${formatUGX(u.amount)} ${perText(u)}`, hint: frequencyOf(u).label })))
 const tenantOptions = computed(() =>
   recU.value
     ? recPayers.value.map((t) => {
         const s = utilityState(recU.value, t, rental.utilityPaymentsFor(recU.value.id, t.id), now.value)
-        const hint = s.thisMonth === 'paid' ? 'Paid' : s.thisMonth === 'waiting' ? 'Waiting' : s.owed.length ? `Owes ${monthCount(s.owed.length)}` : ''
+        const hint = s.owedAmount ? `Owes ${formatUGX(s.owedAmount)}` : s.now === 'paid' ? 'Paid' : s.now === 'waiting' ? 'Waiting' : ''
         return { value: t.id, label: t.name, sub: rental.placeName(t.propertyId), hint }
       })
     : [],
@@ -164,22 +199,20 @@ const recDone = computed(() => (recDoneId.value ? (rental.utilityPaymentIndex.ge
 async function record() {
   recError.value = ''
   if (!recU.value) return (recError.value = 'Choose the utility.')
-  if (!recAmount.value) return (recError.value = 'Enter the amount paid.')
   if (!recT.value) return (recError.value = 'Choose the tenant who paid.')
-  if (recPeriods.value.length < recMonths.value) return (recError.value = `${firstName(recT.value.id)} has paid ${recU.value.name} 12 months ahead already.`)
+  if (!recAmount.value) return (recError.value = 'Enter the amount paid.')
+  if (recCheck.value) return (recError.value = recCheck.value)
   recBusy.value = true
   try {
     // No way of paying is asked: the database keeps its default, and it is never shown for a recorded payment
     const res = await rental.submitUtilityPayment({
       utilityId: recU.value.id,
-      months: recMonths.value,
-      tenantId: recT.value.id,
       amount: recAmount.value,
+      tenantId: recT.value.id,
       note: recNote.value,
     })
     recDoneId.value = res?.id ?? null
     recTenant.value = recPayers.value.length === 1 ? recPayers.value[0].id : ''
-    recMonths.value = 1
     recNote.value = ''
     useSuggested()
   } catch (e) {
@@ -208,7 +241,7 @@ async function quickConfirm(p) {
 const openPay = (p, reject = false) => router.push(utilityPaymentLink(p.id, 'landlord', reject ? { reject: '1' } : undefined))
 // The tenant's line under a waiting payment: the days, how (mobile money or bank only) and the number it came from
 const waitLine = (p) =>
-  [periodDates(p.periods, true), utilityPaidWith(p), p.method === 'mobile_money' && p.payerPhone ? `from ${prettyPhone(p.payerPhone)}` : ''].filter(Boolean).join(' · ')
+  [coverText(p, true), utilityPaidWith(p), p.method === 'mobile_money' && p.payerPhone ? `from ${prettyPhone(p.payerPhone)}` : ''].filter(Boolean).join(' · ')
 
 // ── Records ──
 const query = useFilter('q', '')
@@ -223,7 +256,7 @@ const scoped = computed(() => {
     .filter((p) =>
       hit(
         p.utilityName, tenantName(p.tenantId), rental.tenantById(p.tenantId)?.phone, formatUGX(p.amount), String(p.amount),
-        periodDates(p.periods, false), periodDates(p.periods, true), utilityPaidWith(p), p.payerPhone,
+        coverText(p, false), coverText(p, true), utilityPaidWith(p), p.payerPhone,
       ),
     )
 })
@@ -284,7 +317,7 @@ async function downloadOnce(p) {
         <section class="page-hero rise px-4 py-5 min-[360px]:px-5 min-[360px]:py-6 sm:px-8 sm:py-7">
           <p class="text-xs font-semibold tracking-[0.14em] text-white/70 uppercase">Utilities · {{ monthLong(month) }}</p>
           <h1 class="mt-1.5 text-[1.375rem] leading-tight font-bold tracking-tight min-[360px]:text-2xl sm:text-3xl">Bills your tenants pay you</h1>
-          <p class="mt-1 max-w-lg text-sm text-white/80">Set them once. Tenants pay them every month, on top of rent.</p>
+          <p class="mt-1 max-w-lg text-sm text-white/80">Set them once. Tenants pay them on top of rent, as often as you choose.</p>
 
           <!-- This month: three numbers side by side (one under another on the smallest phones) -->
           <div class="ut-stats mt-5" data-stats>
@@ -332,21 +365,21 @@ async function downloadOnce(p) {
                     <span class="truncate text-base font-bold text-slate-900">{{ u.name }}</span>
                     <span v-if="!u.active" class="ut-off"><Pause class="size-3" /> Paused</span>
                   </p>
-                  <p class="mt-0.5 text-sm font-semibold text-slate-700 tabular-nums">{{ formatUGX(u.amount) }} <span class="font-medium text-slate-400">a month</span></p>
+                  <p class="mt-0.5 text-sm font-semibold text-slate-700 tabular-nums">{{ formatUGX(u.amount) }} <span class="font-medium text-slate-400">{{ perText(u) }}</span></p>
                   <p class="mt-0.5 truncate text-xs text-slate-500"><Users class="mr-1 inline size-3.5 align-[-2px]" />{{ whoPays(u) }} · {{ summaries.get(u.id)?.payers ?? 0 }} pay{{ summaries.get(u.id)?.payers === 1 ? 's' : '' }}</p>
                 </div>
                 <ChevronRight class="mt-1 size-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500" />
               </div>
 
-              <!-- This month: paid / waiting / not paid -->
+              <!-- Today: paid up / waiting / not paid -->
               <template v-if="u.active && summaries.get(u.id)?.payers">
-                <div class="ut-bar mt-4" role="img" :aria-label="`${summaries.get(u.id).paid} of ${summaries.get(u.id).payers} paid this month`">
+                <div class="ut-bar mt-4" role="img" :aria-label="`${summaries.get(u.id).paid} of ${summaries.get(u.id).payers} paid up to date`">
                   <span class="ut-bar-paid" :style="{ width: `${pct(summaries.get(u.id).paid, summaries.get(u.id).payers)}%` }" />
                   <span class="ut-bar-wait" :style="{ width: `${pct(summaries.get(u.id).waiting, summaries.get(u.id).payers)}%` }" />
                 </div>
                 <div class="mt-2 flex items-center justify-between gap-2 text-xs">
                   <p class="text-slate-500">
-                    <strong class="text-slate-900">{{ summaries.get(u.id).paid }} of {{ summaries.get(u.id).payers }}</strong> paid this month
+                    <strong class="text-slate-900">{{ summaries.get(u.id).paid }} of {{ summaries.get(u.id).payers }}</strong> paid up to date
                     <template v-if="summaries.get(u.id).waiting"> · <span class="font-semibold text-amber-700">{{ summaries.get(u.id).waiting }} waiting</span></template>
                   </p>
                   <span class="flex shrink-0 items-center gap-1 text-slate-400" :aria-label="u.methods.map((m) => METHOD_WORD[m]).join(', ')">
@@ -418,7 +451,7 @@ async function downloadOnce(p) {
               <CheckCircle2 class="mt-0.5 size-5 shrink-0 text-emerald-600" />
               <div class="min-w-0 flex-1 text-sm text-emerald-900">
                 <p class="font-semibold">{{ formatUGX(recDone.amount) }} from {{ tenantName(recDone.tenantId) }} recorded</p>
-                <p class="mt-0.5 text-emerald-800">{{ recDone.utilityName }} · {{ periodDates(recDone.periods) }}. They have been told, and it is in Records.</p>
+                <p class="mt-0.5 text-emerald-800">{{ recDone.utilityName }} · {{ coverText(recDone) }}. They have been told, and it is in Records.</p>
               </div>
               <button type="button" class="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100" aria-label="Dismiss" @click="recDoneId = null"><X class="size-4" /></button>
             </div>
@@ -445,20 +478,13 @@ async function downloadOnce(p) {
               <div class="min-w-0">
                 <label class="label" for="rec-tenant">Paid by</label>
                 <BaseSelect id="rec-tenant" v-model="recTenant" :options="tenantOptions" :icon="Users" placeholder="Choose the tenant" empty-text="No tenant pays this utility" />
-                <p v-if="recState" class="mt-1.5 text-xs" :class="recState.owed.length ? 'text-amber-700' : 'text-slate-500'" data-rec-state>
-                  <template v-if="recState.owed.length">Owes {{ monthCount(recState.owed.length) }}: {{ periodDates(recState.owed) }}</template>
-                  <template v-else-if="recState.thisMonth === 'paid'">Paid up to {{ monthEndText(recUpTo) }}</template>
-                  <template v-else-if="recState.thisMonth === 'waiting'">A payment for {{ periodDates([month]) }} is waiting for you</template>
-                  <template v-else>Pays it from {{ monthStartText(recState.first) }}</template>
+                <p v-if="recState" class="mt-1.5 text-xs" :class="recState.owedDays ? 'text-amber-700' : 'text-slate-500'" data-rec-state>
+                  <template v-if="recState.owedDays">Owes {{ formatUGX(recState.owedAmount) }}: {{ rangesText(recState.owed) }}</template>
+                  <template v-else-if="recMost && !recMost.days">Paid a year ahead already</template>
+                  <template v-else-if="recState.now === 'paid'">Paid up to {{ fullDate(recState.upTo) }}</template>
+                  <template v-else-if="recState.now === 'waiting'">A payment of theirs is waiting for you to confirm</template>
+                  <template v-else>Pays it from {{ fullDate(recState.first) }}</template>
                 </p>
-              </div>
-              <div class="min-w-0">
-                <p id="rec-months-label" class="label">Months it pays</p>
-                <div class="months-box" role="group" aria-labelledby="rec-months-label">
-                  <button type="button" :disabled="recMonths <= 1" aria-label="One month less" data-months-less @click="recMonths--"><Minus class="size-4" /></button>
-                  <span class="min-w-0 flex-1 truncate text-center text-sm font-semibold text-slate-900" data-months>{{ monthCount(recMonths) }}</span>
-                  <button type="button" :disabled="recMonths >= Math.min(12, Math.max(1, recLeft))" aria-label="One month more" data-months-more @click="recMonths++"><Plus class="size-4" /></button>
-                </div>
               </div>
               <div class="min-w-0">
                 <label class="label" for="rec-amount">Amount paid</label>
@@ -466,7 +492,21 @@ async function downloadOnce(p) {
                   <span class="money-cur">UGX</span>
                   <input id="rec-amount" :value="recAmountText" class="money-in tabular-nums" inputmode="numeric" autocomplete="off" data-cap="off" placeholder="0" @input="onRecAmount" />
                 </div>
-                <button v-if="amountEdited && recAmount !== suggestedAmount" type="button" class="chip mt-2" data-use-suggested @click="useSuggested">Use {{ formatUGX(suggestedAmount) }} for {{ monthCount(recMonths) }}</button>
+                <div v-if="recU" class="mt-2 flex flex-wrap gap-1.5">
+                  <button v-if="owedNow && (!recMost || owedNow <= recMost.amount)" type="button" class="chip" :class="recAmount === owedNow && 'chip-on'" data-amount-owed @click="setAmount(owedNow)">Owed · {{ formatUGX(owedNow) }}</button>
+                  <button v-if="onePeriod && onePeriod.amount !== owedNow" type="button" class="chip" :class="recAmount === onePeriod.amount && 'chip-on'" data-amount-period @click="setAmount(onePeriod.amount)">{{ onePeriod.text }} · {{ formatUGX(onePeriod.amount) }}</button>
+                </div>
+              </div>
+              <div class="min-w-0">
+                <p id="rec-pays-label" class="label">It pays for</p>
+                <div class="pays-box" :class="recCheck && 'pays-box-bad'" role="status" aria-labelledby="rec-pays-label" data-rec-pays>
+                  <CalendarRange class="size-[1.1rem] shrink-0" />
+                  <span class="min-w-0 flex-1 truncate font-semibold" data-rec-duration>{{ recPaysText }}</span>
+                  <span v-if="recU && !recCheck && recDays" class="shrink-0 text-xs text-slate-500">{{ formatUGX(recU.amount) }} {{ perText(recU) }}</span>
+                </div>
+                <p v-if="recCheck" class="mt-1.5 text-xs text-red-600" data-rec-check>{{ recCheck }}</p>
+                <p v-else-if="recLeftover > 0" class="mt-1.5 text-xs text-slate-500" data-rec-leftover>{{ formatUGX(recLeftover) }} of it is less than one day, so it does not add a day.</p>
+                <p v-else-if="recU" class="mt-1.5 text-xs text-slate-500">Worked out from the amount: the oldest days not paid come first.</p>
               </div>
               <div class="min-w-0 sm:col-span-2">
                 <label class="label" for="rec-note">Note <span class="font-normal text-slate-400">(optional)</span></label>
@@ -479,7 +519,7 @@ async function downloadOnce(p) {
               <dl class="rec-facts" data-rec-summary>
                 <div class="min-w-0">
                   <dt>Covers</dt>
-                  <dd data-rec-covers>{{ recT && recPeriods.length ? periodDates(recPeriods) : '—' }}</dd>
+                  <dd data-rec-covers>{{ recT && recTake && !recCheck ? rangesText(recTake.ranges) : '—' }}</dd>
                 </div>
                 <div class="shrink-0 sm:text-right">
                   <dt>Total</dt>
@@ -627,17 +667,18 @@ html.dark .done-card { background: #000000; box-shadow: inset 0 0 0 1px rgb(52 2
 html.dark .done-link { color: #6ee7b7; box-shadow: inset 0 0 0 1px rgb(52 211 153 / 0.4); }
 
 /* Record a payment: plain fields, all the same height, then what it covers, the total and Confirm */
-.months-box, .money-box { display: flex; height: 3rem; align-items: center; border-radius: 0.875rem; background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease; }
-.months-box { gap: 0.25rem; padding: 0 0.3rem; }
-.months-box button { display: flex; width: 2.4rem; height: 2.4rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.65rem; color: var(--color-slate-700); background: var(--color-slate-100); transition: background-color 0.15s ease, transform 0.12s ease; }
-.months-box button:hover:not(:disabled) { background: var(--color-slate-200); }
-.months-box button:active:not(:disabled) { transform: scale(0.94); }
-.months-box button:disabled { opacity: 0.35; cursor: not-allowed; }
-.money-box { gap: 0.6rem; padding: 0 0.9rem; }
+.money-box, .pays-box { display: flex; height: 3rem; align-items: center; gap: 0.6rem; border-radius: 0.875rem; padding: 0 0.9rem; transition: box-shadow 0.15s ease; }
+.money-box { background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); }
 .money-box:focus-within { box-shadow: inset 0 0 0 1px var(--color-brand-500), 0 0 0 3px var(--color-brand-100); }
 .money-cur { flex-shrink: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; color: var(--color-slate-400); }
 .money-in { min-width: 0; flex: 1; border: 0; background: transparent; font-size: 1.05rem; font-weight: 700; color: var(--color-slate-900); outline: none; box-shadow: none; }
-.chip { height: 2rem; border-radius: 9999px; padding: 0 0.8rem; font-size: 0.75rem; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50); }
+/* What the amount pays for: worked out, not typed */
+.pays-box { color: var(--color-brand-800); background: var(--color-brand-50); box-shadow: inset 0 0 0 1px var(--color-brand-100); }
+.pays-box-bad { color: #b91c1c; background: #fef2f2; box-shadow: inset 0 0 0 1px #fecaca; }
+html.dark .pays-box-bad { color: #fca5a5; background: #000000; box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.35); }
+.chip { height: 2rem; border-radius: 9999px; padding: 0 0.8rem; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-600); background: var(--color-slate-100); transition: background-color 0.15s ease, color 0.15s ease; }
+.chip:hover { background: var(--color-slate-200); }
+.chip-on { color: var(--color-brand-700); background: var(--color-brand-50); box-shadow: inset 0 0 0 1px var(--color-brand-200); }
 .rec-foot { border-top: 1px solid var(--color-slate-200); padding-top: 1.25rem; }
 .rec-facts { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
 .rec-facts dt { font-size: 0.75rem; color: var(--color-slate-500); }

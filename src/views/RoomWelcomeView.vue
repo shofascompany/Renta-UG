@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { House, MapPin, Wallet, UserRound, Lock, CircleAlert, Loader2, ScanLine, ArrowRight, Eye, Sparkles, LogIn } from '@lucide/vue'
+import { House, MapPin, Wallet, UserRound, Lock, CircleAlert, Loader2, ScanLine, Eye, Sparkles, LogIn } from '@lucide/vue'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRentalStore } from '@/stores/rental'
@@ -11,9 +11,11 @@ import Logo from '@/components/Logo.vue'
 import AuthBackground from '@/components/AuthBackground.vue'
 import RoomScanner from '@/components/RoomScanner.vue'
 
-// /r/<8-digit code>: what the QR code on a house or room opens. A welcome to that room and one "Log in" button
-// (RoomJoinView: email → password, or a new password for a new email). A new account joins the room as soon as it
-// is made. /r on its own: scan or type a room code.
+// /r/<8-digit code>: what the QR code on a house or room opens. A welcome to that room, with Cancel and "Log in" side
+// by side (RoomJoinView: email → password, or a new password for a new email). A new account joins the room as soon as
+// it is made. A room that already has a tenant with an account opens only for that tenant: Cancel and "Sign in"
+// (RoomSignInView: it shows whose account it is and asks only for its password, or their Google account), then their
+// dashboard; anyone else is refused. /r on its own: scan or type a room code.
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -22,6 +24,8 @@ const rental = useRentalStore()
 const code = computed(() => String(route.params.code ?? ''))
 const state = ref('checking') // enter | checking | ok | reserved | taken | invalid | locked | blank | retired | error
 const room = ref(null)
+const mine = ref(false) // taken, and the one signed in on this phone is the tenant who lives there
+const tenantEmail = ref(null) // taken: the email of the tenant's account, partly hidden (null: they have none yet)
 const minutes = ref(15)
 const problem = ref('') // e.g. the database update hasn't been run yet
 const scanOpen = ref(false)
@@ -36,12 +40,16 @@ const houseLine = computed(() => (room.value?.house && room.value.house !== room
 async function look() {
   joinError.value = ''
   room.value = null
+  mine.value = false
+  tenantEmail.value = null
   if (!code.value) return (state.value = 'enter')
   if (!isRoomCode(code.value)) return (state.value = 'invalid')
   state.value = 'checking'
   try {
     const res = await api('/api/room/open', { code: code.value })
     room.value = res.room ?? null
+    mine.value = res.status === 'taken' && res.mine === true
+    tenantEmail.value = res.status === 'taken' ? (res.email ?? null) : null
     minutes.value = res.minutes ?? 15
     state.value = ['ok', 'reserved', 'taken', 'invalid', 'locked', 'blank', 'retired'].includes(res.status) ? res.status : 'error'
   } catch (e) {
@@ -83,6 +91,23 @@ async function joinNow() {
   }
 }
 
+// The room already has a tenant with an account: "Sign in" opens its own page for the password of their account.
+// The room's name and the account's (partly hidden) email go along, so that page shows them at once.
+function signIn() {
+  const r = room.value ?? {}
+  router.push({
+    name: 'room-sign-in',
+    params: { code: code.value },
+    state: { room: { name: r.name ?? '', house: r.house ?? '' }, email: tenantEmail.value },
+  })
+}
+
+// Cancel: not this room. Signed in: back to their dashboard; otherwise the start page (in the app: Log in).
+function cancel() {
+  clearPendingRoom()
+  router.replace(auth.isAuthenticated ? auth.home : '/')
+}
+
 const onScanned = (c) => router.replace({ name: 'room', params: { code: c } })
 </script>
 
@@ -110,7 +135,7 @@ const onScanned = (c) => router.replace({ name: 'room', params: { code: c } })
       <div v-else-if="room && (open || state === 'taken')" class="card-in overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xl shadow-slate-900/5">
         <div class="welcome relative px-6 pt-8 pb-7 text-center text-white">
           <span class="mx-auto flex size-14 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25"><House class="size-7" /></span>
-          <p class="mt-4 text-sm font-medium text-white/80">{{ state === 'taken' ? 'This is' : 'Welcome to' }}</p>
+          <p class="mt-4 text-sm font-medium text-white/80">{{ mine ? 'Your room' : state === 'taken' ? 'This is' : 'Welcome to' }}</p>
           <h1 class="mt-0.5 text-3xl font-bold tracking-tight">{{ room.name }}</h1>
           <p v-if="houseLine" class="mt-1 text-base font-medium text-white/90">{{ houseLine }}</p>
         </div>
@@ -123,10 +148,38 @@ const onScanned = (c) => router.replace({ name: 'room', params: { code: c } })
 
         <div class="border-t border-slate-100 p-5">
           <!-- Somebody with an account lives here -->
-          <div v-if="state === 'taken'" class="flex gap-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">
-            <Lock class="mt-0.5 size-4.5 shrink-0" />
-            <p>This room already has a registered tenant. Its code works again once they move out. If you are moving in here, talk to your landlord.</p>
-          </div>
+          <template v-if="state === 'taken'">
+            <!-- …and it is the account signed in on this phone -->
+            <template v-if="mine">
+              <div class="flex gap-3 rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-800" data-room-mine>
+                <House class="mt-0.5 size-4.5 shrink-0" />
+                <p>This is your room. You are signed in as <strong>{{ auth.user?.name }}</strong>.</p>
+              </div>
+              <RouterLink :to="auth.home" class="btn-primary mt-4 h-12 w-full">Go to my dashboard</RouterLink>
+            </template>
+
+            <!-- A landlord who scanned it: nothing to do here -->
+            <template v-else-if="staff">
+              <div class="flex gap-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">
+                <Lock class="mt-0.5 size-4.5 shrink-0" />
+                <p>This room already has a registered tenant. Only they can sign in here, with their own email and password.</p>
+              </div>
+              <RouterLink :to="auth.home" class="btn-secondary mt-4 w-full">Back to my dashboard</RouterLink>
+            </template>
+
+            <!-- Anyone else: Cancel, or "Sign in" → the password of the tenant's account on the next page (only the tenant gets in) -->
+            <template v-else>
+              <div class="flex gap-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-800" data-room-taken>
+                <Lock class="mt-0.5 size-4.5 shrink-0" />
+                <p>This room already has a registered tenant. If you live here, sign in with your own account.</p>
+              </div>
+              <div class="mt-4 grid grid-cols-2 gap-3">
+                <button type="button" class="btn-secondary h-12" data-room-cancel @click="cancel">Cancel</button>
+                <button type="button" class="btn-primary h-12" data-room-sign-in-button @click="signIn">Sign in</button>
+              </div>
+              <p class="mt-3 text-center text-xs leading-relaxed text-slate-500">Moving in here? The room opens for a new tenant once the one living here moves out. Talk to your landlord.</p>
+            </template>
+          </template>
 
           <!-- The main admin checking a QR code (or a landlord who scanned one) -->
           <template v-else-if="staff">
@@ -153,11 +206,10 @@ const onScanned = (c) => router.replace({ name: 'room', params: { code: c } })
               <span>Your landlord has already added the tenant of this room. If that is you, log in with the <strong>same email</strong> you gave your landlord.</span>
             </p>
             <p v-else class="mb-4 flex items-center gap-2 text-sm text-slate-600"><Sparkles class="size-4 shrink-0 text-brand-600" /> Log in with your email and you join this room straight away.</p>
-            <button type="button" class="btn-primary login h-13 w-full rounded-full pr-5 pl-1.5" @click="logIn">
-              <span class="login-dot"><LogIn class="size-4.5" /></span>
-              <span class="flex-1 text-left">Log in</span>
-              <ArrowRight class="arrow size-4.5" />
-            </button>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" class="btn-secondary h-12" data-room-cancel @click="cancel">Cancel</button>
+              <button type="button" class="btn-primary h-12" data-room-log-in @click="logIn">Log in</button>
+            </div>
             <p class="mt-3 text-center text-xs text-slate-500">New here or already registered: it starts with your email.</p>
           </template>
         </div>
@@ -209,11 +261,6 @@ const onScanned = (c) => router.replace({ name: 'room', params: { code: c } })
   background: radial-gradient(circle at 85% -10%, rgb(255 255 255 / 0.22), transparent 55%);
   pointer-events: none;
 }
-.login { gap: 0.7rem; font-size: 1rem; }
-.login-dot { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 999px; color: #fff; background: rgb(255 255 255 / 0.18); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28); transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
-.login .arrow { transition: transform 0.2s ease; }
-.login:hover .login-dot { transform: rotate(-8deg) scale(1.05); }
-.login:hover .arrow { transform: translateX(3px); }
 .card-in { animation: card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 @keyframes card-in { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) { .card-in { animation: none; } }

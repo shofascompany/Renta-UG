@@ -16,7 +16,7 @@ import * as admin from './admin.js'
 import * as signUp from './signup.js'
 import * as passwordReset from './passwordReset.js'
 import { createInvite, openInvite } from './invite.js'
-import { openRoom } from './room.js'
+import { openRoom, enterRoom } from './room.js'
 import { requestChange, confirmChange } from './roomCodes.js'
 import {
   requestBatch,
@@ -142,7 +142,7 @@ app.post(
   }),
 )
 
-// ── Continue with Google: sign-in / link / unlink (logic in ./googleAuth.js, shared with the Netlify Function) ──
+// ── Continue with Google: sign-in / link / unlink / capture / room (logic in ./googleAuth.js, shared with the Netlify Function) ──
 // Only friendly messages go back (never Google's error text, which can contain the token).
 app.post('/api/auth/google/:step', async (req, res) => {
   res.set('Cache-Control', 'no-store')
@@ -240,7 +240,20 @@ app.post(
   handle(async (req, res) => {
     requireDb()
     // The connection's own address (a forwarded-for header could be faked to dodge the wrong-code limit)
-    res.set('Cache-Control', 'no-store').json(await openRoom(db, req.body, req.socket.remoteAddress))
+    res.set('Cache-Control', 'no-store').json(await openRoom(db, req.body, req.socket.remoteAddress, req.headers.authorization))
+  }),
+)
+// The room already has a tenant with an account: only the password of their account opens it (logs them in)
+app.post(
+  '/api/room/enter',
+  handle(async (req, res) => {
+    requireDb()
+    // A throwaway client for the password check, so this server never keeps the user's session.
+    const client = createClient(SUPABASE_URL, SERVICE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: retryFetch() },
+    })
+    res.set('Cache-Control', 'no-store').json(await enterRoom(db, client, req.body, req.socket.remoteAddress))
   }),
 )
 

@@ -199,6 +199,47 @@ export const useAuthStore = defineStore('auth', {
       await this.finishGoogleLink()
     },
 
+    // A room's QR code, and the room already has a tenant with an account (RoomSignInView): the page shows whose account
+    // it is, and only its password opens it (checked on the server, server/room.js), signing them in to it. → 'ok', or
+    // 'changed' when nobody with an account lives there any more (the page goes back to the room's welcome page, which
+    // checks the room again). A wrong password throws.
+    // After Continue with Google asked for the password ('link_required'), Google is linked once it is right.
+    async roomSignIn(code, password) {
+      const res = await api('/api/room/enter', { code, password })
+      if (res.status !== 'ok') return res.status ?? 'changed'
+      await this.leaveOtherAccount()
+      const data = must(await supabase.auth.setSession({ access_token: res.accessToken, refresh_token: res.refreshToken }))
+      await this.finishSignIn(data.session)
+      await this.finishGoogleLink()
+      return 'ok'
+    },
+    // The same page, with Continue with Google (server/googleAuth.js, step 'room'): only the tenant's own Google account.
+    // → { status: 'signed_in' }, { status: 'link_required', email } (their password once, then Google is linked:
+    // roomSignIn), or { status: 'changed' }. Any other Google account throws, and nobody is signed in.
+    async roomGoogleSignIn(code, credential) {
+      const res = await api('/api/auth/google/room', { code, credential })
+      if (res.status === 'link_required') {
+        setPendingLink(res.email, res.ticket)
+        return res
+      }
+      if (res.status !== 'signed_in') return { status: res.status ?? 'changed' }
+      await this.leaveOtherAccount()
+      const data = must(await supabase.auth.verifyOtp({ token_hash: res.tokenHash, type: 'email' }))
+      await this.finishSignIn(data.session)
+      return { status: 'signed_in' }
+    },
+    // A room's tenant signing in on a phone where another account is signed in: that one is signed out here first
+    // (only on this device). A Google link waiting for the tenant's password is kept.
+    async leaveOtherAccount() {
+      if (!this.session) return
+      await disablePushForThisDevice()
+      await supabase.auth.signOut({ scope: 'local' })
+      this.session = null
+      this.profile = null
+      // Let the "signed out" callback (deferred in init) run now, so it can never land after the new session
+      await new Promise((resolve) => setTimeout(resolve))
+    },
+
     // First sign-in by phone number (no password yet). Landlords: phone only; tenants: + their setup code.
     async firstLoginPhoneSignIn(phone, setupCode = undefined) {
       const { tokenHash } = await api('/api/auth/phone-sign-in', { phone, setupCode })

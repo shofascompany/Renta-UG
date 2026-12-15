@@ -6,7 +6,7 @@ import { isoDay, addDays, daysBetween, daysFor, RENT_MONTH_DAYS } from '@/utils/
 import { cashRecordOf } from '@/utils/paymentGroups'
 import { formatPeriod } from '@/utils/format'
 import { receiptMethod } from '@/lib/payMethods'
-import { utilityReceiptMethod, showsMethod, periodDates, monthCount } from '@/utils/utilityMonths'
+import { utilityReceiptMethod, showsMethod, coverText, rangesOf, paymentDuration } from '@/utils/utilityMonths'
 
 // Save a payment receipt as a landscape image (PNG), for landlords and tenants alike.
 //   saveRevenue(r)  one amount received ({ id, paymentId, tenantId, propertyId, period, amount, method, reference, note, at })
@@ -236,10 +236,10 @@ export function useReceiptDownload() {
   const savePayment = (p) => save(p.id, paymentReceipt(p), p.receipts?.[0]?.id ?? null)
   const sharePayment = (p) => share(p.id, paymentReceipt(p))
 
-  // A confirmed utility payment (database/79): same receipt, with the utility and the days it pays for, in full
-  // ("1 December 2026 – 31 January 2027"). How it was paid shows only for mobile money and bank.
+  // A confirmed utility payment (database/79): same receipt, with the utility, how long it pays for and the days, in full
+  // ("For · 1 month 15 days", "1 December 2026 – 14 January 2027"). How it was paid shows only for mobile money and bank.
   function utilityReceipt(p) {
-    const n = new Set(p.periods ?? []).size
+    const has = rangesOf(p).length > 0
     return {
       kind: 'utility',
       ...base(p.tenantId),
@@ -249,8 +249,8 @@ export function useReceiptDownload() {
       paidOn: p.paidOn,
       confirmedOn: p.reviewedAt ?? p.createdAt,
       confirmedBy: 'Landlord',
-      forLabel: n > 1 ? `For · ${monthCount(n)}` : 'For',
-      months: n ? [periodDates(p.periods)] : [],
+      forLabel: has ? `For · ${paymentDuration(p, rental.utilityById(p.utilityId))}` : 'For',
+      months: has ? [coverText(p)] : [],
     }
   }
   async function saveUtility(p) {

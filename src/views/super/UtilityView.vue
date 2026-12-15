@@ -5,7 +5,7 @@ import { useRentalStore } from '@/stores/rental'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityDetail from '@/components/utilities/UtilityDetail.vue'
 
-// Main admin: one utility in full (read only): this month tenant by tenant, every payment with its receipt, settings
+// Main admin: one utility in full (read only): where each tenant stands today, every payment with its receipt, settings
 const props = defineProps({ landlordId: { type: String, required: true }, id: { type: String, required: true } })
 const rental = useRentalStore()
 const utility = computed(() => {

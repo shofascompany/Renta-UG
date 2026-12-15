@@ -1,5 +1,5 @@
-// Utilities a landlord charges every month on top of rent (database/79): the names suggested while typing, and an
-// icon and colour for each. The month sums are in utils/utilityMonths.js (re-exported here).
+// Utilities a landlord charges on top of rent (database/79): the names suggested while typing, and an icon and colour
+// for each. The sums (how often, the days a payment pays for, what is owed) are in utils/utilityMonths.js (re-exported).
 import {
   Droplets,
   Zap,

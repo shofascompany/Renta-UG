@@ -3,6 +3,7 @@
 //   POST /api/auth/google/link    { ticket | credential } (signed in) → link Google to this account
 //   POST /api/auth/google/unlink  (signed in)      → unlink Google
 //   POST /api/auth/google/capture { credential } (signed in, first sign-in) → the Google email for finishing the account
+//   POST /api/auth/google/room    { code, credential } → a room's sign-in page: only the tenant who lives there
 // Logic in server/googleAuth.js. Needs (Netlify → Environment variables, scope: Functions):
 //   SUPABASE_SERVICE_ROLE_KEY, GOOGLE_CLIENT_ID (the same Web client ID as VITE_GOOGLE_CLIENT_ID)
 import { createClient } from '@supabase/supabase-js'

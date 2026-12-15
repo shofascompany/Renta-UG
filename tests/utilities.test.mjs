@@ -1,17 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addMonths, monthsBetween, monthsText, monthCount, utilityApplies, payersText, firstMonthFor, utilityState, nextMonths,
-  monthsLeftToPay, utilityMethodText, utilityReceiptMethod, kampalaMonth, fullDate, monthStart, monthEnd, periodRuns, periodDates,
-  monthEndText, monthStartText, showsMethod, utilityPaidWith, utilityPaymentLink,
+  addMonths, monthsBetween, monthsText, monthCount, utilityApplies, payersText, firstDayFor, utilityState, takeDays, mostToPay,
+  utilityMethodText, utilityReceiptMethod, kampalaMonth, fullDate, monthStart, monthEnd, periodRuns, periodDates,
+  monthEndText, monthStartText, showsMethod, utilityPaidWith, utilityPaymentLink, FREQUENCIES, frequencyOf, perText,
+  minUtilityAmount, daysFor, amountForDays, durationText, rangesOf, rangesText, coverText, paymentDays, paymentDuration,
+  addDays, daysBetween, lastDayToPay,
 } from '../src/utils/utilityMonths.js'
 
-// Utilities (database/79): months owed, paid and waiting, worked out as the database does
+// Utilities (database/79): how often, what an amount pays for, and the days owed, paid and waiting, worked out as the
+// database does
 
 const DEC_11 = Date.UTC(2026, 11, 11, 9) // 11 December 2026, morning in Kampala
-const water = { id: 'w', name: 'Water', amount: 30000, rentalIds: [], propertyIds: [], active: true, startsOn: '2026-10-01' }
+const water = { id: 'w', name: 'Water', amount: 30000, frequency: 'monthly', rentalIds: [], propertyIds: [], active: true, startsOn: '2026-10-01' }
 const john = { id: 't1', leaseStart: '2026-07-01', createdAt: '2026-07-01T08:00:00Z' }
-const paid = (periods, status = 'confirmed') => ({ periods, status })
+const pay = (covers, status = 'confirmed') => ({ covers, periods: [], status }) // covers: 'YYYY-MM-DD/YYYY-MM-DD'
+const old = (periods, status = 'confirmed') => ({ periods, status }) // made before days were counted: whole months
 
 test('months: add, count between, and read out', () => {
   assert.equal(addMonths('2026-11', 2), '2027-01')
@@ -45,41 +49,147 @@ test('who pays: nothing chosen = every tenant, else the chosen rentals and house
   assert.equal(payersText({ ...water, rentalIds: ['r1'], propertyIds: ['p9', 'p8', 'p7'] }, names), 'Kira Heights, Ntinda House and 2 more')
 })
 
-test('the first month owed is the later of: the month it started, the month the tenant moved in', () => {
-  assert.equal(firstMonthFor(water, john), '2026-10')
-  assert.equal(firstMonthFor(water, { ...john, leaseStart: '2026-11-20' }), '2026-11')
-  assert.equal(firstMonthFor(water, { leaseStart: null, createdAt: '2026-11-30T22:30:00Z' }), '2026-12') // 1 Dec in Kampala
+test('how often: every day, week, month (30 days), 3 months, 6 months or year (360 days)', () => {
+  assert.deepEqual(FREQUENCIES.map((f) => [f.value, f.days]), [['daily', 1], ['weekly', 7], ['monthly', 30], ['quarterly', 90], ['half_yearly', 180], ['yearly', 360]])
+  assert.equal(frequencyOf({}).value, 'monthly') // none saved yet = every month
+  assert.equal(frequencyOf({ frequency: 'nonsense' }).value, 'monthly')
+  assert.equal(perText({ frequency: 'weekly' }), 'a week')
+  assert.equal(perText({ frequency: 'quarterly' }), 'every 3 months')
+  assert.equal(perText(water), 'a month')
+  // At least UGX 100, and at least UGX 1 a day (as public.save_utility)
+  assert.equal(minUtilityAmount('monthly'), 100)
+  assert.equal(minUtilityAmount('half_yearly'), 180)
+  assert.equal(minUtilityAmount('yearly'), 360)
 })
 
-test('where a tenant stands: paid, waiting, owed and ahead', () => {
-  const s = utilityState(water, john, [paid(['2026-10']), paid(['2026-12'], 'pending'), paid(['2026-11'], 'rejected')], DEC_11)
-  assert.equal(s.month, '2026-12')
-  assert.deepEqual(s.owed, ['2026-11']) // a turned-down payment pays nothing
-  assert.equal(s.thisMonth, 'waiting')
+test('an amount pays for whole days: what is less than a day does not add one', () => {
+  assert.equal(daysFor(water, 30000), 30)
+  assert.equal(daysFor(water, 45000), 45)
+  assert.equal(daysFor(water, 45500), 45)
+  assert.equal(amountForDays(water, 45), 45000)
+  assert.equal(daysFor(water, 999), 0) // less than a day
+  assert.equal(amountForDays(water, 1), 1000)
+  const weekly = { amount: 7000, frequency: 'weekly' }
+  assert.equal(daysFor(weekly, 10500), 10)
+  assert.equal(durationText(10, weekly), '1 week 3 days')
+  const daily = { amount: 1500, frequency: 'daily' }
+  assert.equal(daysFor(daily, 4000), 2)
+  assert.equal(amountForDays(daily, 3), 4500)
+  // An amount for N days always pays for N days, whatever the price
+  for (const u of [water, weekly, daily, { amount: 100000, frequency: 'quarterly' }, { amount: 360, frequency: 'yearly' }, { amount: 777, frequency: 'monthly' }]) {
+    for (const n of [1, 2, 7, 29, 30, 31, 45, 89, 90, 180, 365]) assert.equal(daysFor(u, amountForDays(u, n)), n, `${u.frequency} ${u.amount} ${n}`)
+  }
+})
 
-  const all = utilityState(water, john, [paid(['2026-10', '2026-11', '2026-12', '2027-01'])], DEC_11)
-  assert.equal(all.thisMonth, 'paid')
+test('how long, in words, by how often it is paid', () => {
+  assert.equal(durationText(45, water), '1 month 15 days')
+  assert.equal(durationText(30, water), '1 month')
+  assert.equal(durationText(360, water), '12 months')
+  assert.equal(durationText(1, water), '1 day')
+  assert.equal(durationText(0, water), '0 days')
+  assert.equal(durationText(17, { frequency: 'daily' }), '17 days')
+  assert.equal(durationText(14, { frequency: 'weekly' }), '2 weeks')
+  assert.equal(durationText(90, { frequency: 'quarterly' }), '3 months')
+  assert.equal(durationText(400, { frequency: 'yearly' }), '1 year 1 month 10 days')
+})
+
+test('days: add, count, and the days a payment pays for in full', () => {
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01')
+  assert.equal(addDays('2028-02-28', 1), '2028-02-29') // leap year
+  assert.equal(addDays('2026-03-01', -1), '2026-02-28')
+  assert.equal(daysBetween('2026-12-01', '2026-12-30'), 30)
+  assert.equal(lastDayToPay(DEC_11), '2027-12-11') // a year from today
+  assert.equal(rangesText([{ from: '2026-12-01', to: '2027-01-14' }]), '1 December 2026 – 14 January 2027')
+  assert.equal(rangesText([{ from: '2026-12-13', to: '2026-12-13' }]), '13 December 2026')
+  assert.equal(rangesText([{ from: '2026-10-31', to: '2026-11-30' }, { from: '2026-12-31', to: '2027-01-13' }]), '31 Oct 2026 – 30 Nov 2026, 31 Dec 2026 – 13 Jan 2027')
+  assert.equal(rangesText([]), '—')
+  const p = { covers: ['2026-12-01/2027-01-14'], days: 45, periods: ['2026-12', '2027-01'] }
+  assert.deepEqual(rangesOf(p), [{ from: '2026-12-01', to: '2027-01-14' }])
+  assert.equal(coverText(p), '1 December 2026 – 14 January 2027')
+  assert.equal(paymentDays(p), 45)
+  assert.equal(paymentDuration(p, water), '1 month 15 days')
+  // Made before days were counted: its whole calendar months
+  const before = { covers: [], periods: ['2026-11', '2026-12'] }
+  assert.equal(coverText(before), '1 November 2026 – 31 December 2026')
+  assert.equal(paymentDays(before), 61)
+  assert.equal(paymentDuration(before, water), '2 months')
+})
+
+test('the first day owed is the later of: the day it started, the day the tenant moved in', () => {
+  assert.equal(firstDayFor(water, john), '2026-10-01')
+  assert.equal(firstDayFor(water, { ...john, leaseStart: '2026-11-20' }), '2026-11-20')
+  assert.equal(firstDayFor(water, { leaseStart: null, createdAt: '2026-11-30T22:30:00Z' }), '2026-12-01') // 1 Dec in Kampala
+})
+
+test('where a tenant stands: nothing paid = every period up to the one running today', () => {
+  const s = utilityState(water, john, [], DEC_11)
+  assert.equal(s.now, 'due')
+  assert.equal(s.today, '2026-12-11')
+  // 1 Oct, 31 Oct and 30 Nov start a 30-day period each: the third runs to 29 December
+  assert.deepEqual(s.owed, [{ from: '2026-10-01', to: '2026-12-29' }])
+  assert.equal(s.owedDays, 90)
+  assert.equal(s.owedAmount, 90000)
+  assert.equal(s.upTo, null)
+})
+
+test('where a tenant stands: when the days paid run out, one more period is owed from that day', () => {
+  const s = utilityState(water, john, [pay(['2026-10-01/2026-11-14'])], DEC_11) // UGX 45,000: 45 days
+  assert.equal(s.now, 'due')
+  assert.equal(s.upTo, '2026-11-14')
+  assert.deepEqual(s.owed, [{ from: '2026-11-15', to: '2026-12-14' }])
+  assert.equal(s.owedAmount, 30000)
+  // Paying exactly that pays exactly those days
+  const t = takeDays(water, john, [pay(['2026-10-01/2026-11-14'])], daysFor(water, s.owedAmount), DEC_11)
+  assert.deepEqual(t.ranges, s.owed)
+  assert.equal(t.tooFar, false)
+
+  // Every week: periods of 7 days
+  const weekly = { ...water, amount: 7000, frequency: 'weekly', startsOn: '2026-12-01' }
+  const w = utilityState(weekly, john, [], DEC_11)
+  assert.deepEqual(w.owed, [{ from: '2026-12-01', to: '2026-12-14' }])
+  assert.equal(w.owedAmount, 14000)
+})
+
+test('where a tenant stands: paid, waiting, a turned-down payment, ahead, later and paused', () => {
+  // Paid today (whole months, made before days were counted): nothing owed, paid up to the end of January
+  const all = utilityState(water, john, [old(['2026-10', '2026-11', '2026-12', '2027-01'])], DEC_11)
+  assert.equal(all.now, 'paid')
   assert.deepEqual(all.owed, [])
-  assert.equal(all.ahead, 1)
+  assert.equal(all.upTo, '2027-01-31')
+  assert.equal(all.ahead, 51) // 12 December 2026 – 31 January 2027
 
-  assert.equal(utilityState(water, john, [], DEC_11).thisMonth, 'due')
-  assert.deepEqual(utilityState(water, john, [], DEC_11).owed, ['2026-10', '2026-11', '2026-12'])
-  assert.equal(utilityState(water, { ...john, leaseStart: '2027-01-05' }, [], DEC_11).thisMonth, 'later')
+  // A turned-down payment pays nothing: its days are owed. Waiting days are not owed.
+  const s = utilityState(water, john, [pay(['2026-10-01/2026-10-30']), pay(['2026-12-01/2026-12-30'], 'pending'), pay(['2026-10-31/2026-11-29'], 'rejected')], DEC_11)
+  assert.equal(s.now, 'waiting')
+  assert.deepEqual(s.owed, [{ from: '2026-10-31', to: '2026-11-30' }])
+  assert.equal(s.owedAmount, 31000)
+  assert.deepEqual(s.waiting, [{ from: '2026-12-01', to: '2026-12-30' }])
+  assert.equal(s.upTo, '2026-10-30')
+
+  assert.equal(utilityState(water, { ...john, leaseStart: '2027-01-05' }, [], DEC_11).now, 'later')
+  assert.equal(utilityState(water, { ...john, leaseStart: '2027-01-05' }, [], DEC_11).owedAmount, 0)
   const off = utilityState({ ...water, active: false }, john, [], DEC_11)
-  assert.equal(off.thisMonth, 'off')
+  assert.equal(off.now, 'off')
   assert.deepEqual(off.owed, [])
 })
 
-test('the next payment pays the oldest months first, skips months waiting, and goes at most 12 months ahead', () => {
-  const pays = [paid(['2026-10']), paid(['2026-11'], 'pending')]
-  assert.deepEqual(nextMonths(water, john, pays, 3, DEC_11), ['2026-12', '2027-01', '2027-02'])
-  const far = nextMonths(water, john, [], 40, DEC_11)
-  assert.equal(far[0], '2026-10')
-  assert.equal(far.at(-1), '2027-12') // 12 months after December 2026
-  assert.equal(monthsLeftToPay(water, john, [], DEC_11), 12)
-  const prepaid = [paid(monthsBetween('2026-10', '2027-10'))]
-  assert.deepEqual(nextMonths(water, john, prepaid, 5, DEC_11), ['2027-11', '2027-12'])
-  assert.equal(monthsLeftToPay(water, john, prepaid, DEC_11), 2)
+test('the next payment pays the oldest days first, skips days paid or waiting, and goes at most a year ahead', () => {
+  const pays = [pay(['2026-10-01/2026-10-30']), pay(['2026-12-01/2026-12-30'], 'pending')]
+  const t = takeDays(water, john, pays, 45, DEC_11)
+  assert.deepEqual(t.ranges, [{ from: '2026-10-31', to: '2026-11-30' }, { from: '2026-12-31', to: '2027-01-13' }])
+  assert.equal(t.last, '2027-01-13')
+  assert.equal(t.tooFar, false)
+  assert.deepEqual(takeDays(water, john, pays, 0, DEC_11).ranges, [])
+
+  const far = takeDays(water, john, [], 500, DEC_11)
+  assert.equal(far.ranges[0].from, '2026-10-01')
+  assert.equal(far.last, '2028-02-12')
+  assert.equal(far.tooFar, true)
+  // The most now: every day not paid from 1 October 2026 to 11 December 2027
+  assert.deepEqual(mostToPay(water, john, [], DEC_11), { days: 437, amount: 437000 })
+  assert.equal(takeDays(water, john, [], 437, DEC_11).tooFar, false)
+  assert.equal(takeDays(water, john, [], 438, DEC_11).tooFar, true)
+  assert.deepEqual(mostToPay(water, john, [pay(['2026-10-01/2027-12-11'])], DEC_11), { days: 0, amount: 0 })
 })
 
 test('how a payment was made, in a list and on the receipt', () => {

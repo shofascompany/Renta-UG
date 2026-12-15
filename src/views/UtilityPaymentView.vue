@@ -13,7 +13,7 @@ import { drawReceipt, receiptNumber } from '@/lib/receiptImage'
 import { prettyPhone } from '@/lib/networks'
 import { scrollPageTo } from '@/lib/pageScroll'
 import { formatUGX } from '@/utils/format'
-import { fullDate, periodRuns, monthCount, monthStart, monthEnd, showsMethod, utilityReceiptMethod, PAYMENT_STATUS } from '@/utils/utilityMonths'
+import { fullDate, rangesOf, paymentDuration, showsMethod, utilityReceiptMethod, PAYMENT_STATUS } from '@/utils/utilityMonths'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 
@@ -30,8 +30,10 @@ const rental = useRentalStore()
 const auth = useAuthStore()
 
 const p = computed(() => rental.utilityPaymentIndex.get(props.id) ?? null)
-const months = computed(() => [...new Set(p.value?.periods ?? [])].sort())
-const runs = computed(() => periodRuns(months.value))
+// The days it pays for (stretches of days in a row), and how long that is: "1 month 15 days"
+const runs = computed(() => (p.value ? rangesOf(p.value) : []))
+const duration = computed(() => (p.value && runs.value.length ? paymentDuration(p.value, rental.utilityById(p.value.utilityId)) : ''))
+const rangeText = (r) => (r.from === r.to ? fullDate(r.from) : `${fullDate(r.from)} – ${fullDate(r.to)}`)
 const tenant = computed(() => (p.value ? rental.tenantById(p.value.tenantId) : null))
 const tenantName = computed(() => tenant.value?.name ?? 'Former tenant')
 const firstName = computed(() => tenantName.value.split(' ')[0])
@@ -187,12 +189,12 @@ function back() {
               <UtilityIcon :name="p.utilityName" size="lg" class="up-ico" />
               <div class="min-w-0 flex-1">
                 <p class="truncate text-lg font-bold">{{ p.utilityName }}</p>
-                <p class="text-xs font-semibold tracking-[0.12em] uppercase opacity-80">{{ months.length > 1 ? monthCount(months.length) : 'One month' }}</p>
+                <p class="text-xs font-semibold tracking-[0.12em] uppercase opacity-80" data-duration>{{ duration || 'Utility payment' }}</p>
               </div>
             </div>
             <p class="mt-4 text-[2.25rem] leading-tight font-extrabold tracking-tight tabular-nums sm:text-[2.75rem]" data-amount>{{ formatUGX(p.amount) }}</p>
-            <!-- The days it pays for: one line for each stretch of months in a row -->
-            <p v-for="r in runs" :key="r.from" class="mt-1 text-[15px] font-semibold" data-covers>{{ fullDate(r.from) }} – {{ fullDate(r.to) }}</p>
+            <!-- The days it pays for: one line for each stretch of days in a row -->
+            <p v-for="r in runs" :key="r.from" class="mt-1 text-[15px] font-semibold" data-covers>{{ rangeText(r) }}</p>
             <p v-if="!runs.length" class="mt-1 text-[15px] font-semibold" data-covers>—</p>
             <p class="up-status mt-4"><component :is="STATUS_ICON[p.status] ?? Clock" class="size-4" stroke-width="2.4" /> {{ statusText }}</p>
 
@@ -264,10 +266,13 @@ function back() {
                 <div class="px-4 py-3.5 sm:px-5"><dt class="flex items-center gap-1.5 text-xs text-slate-500"><CalendarRange class="size-3.5" /> From</dt><dd class="mt-0.5 font-semibold text-slate-900" data-from>{{ runs.length ? fullDate(runs[0].from) : '—' }}</dd></div>
                 <div class="border-l border-slate-100 px-4 py-3.5 sm:px-5"><dt class="text-xs text-slate-500">To</dt><dd class="mt-0.5 font-semibold text-slate-900" data-to>{{ runs.length ? fullDate(runs.at(-1).to) : '—' }}</dd></div>
               </dl>
-              <ul v-if="months.length > 1 || runs.length > 1" class="divide-y divide-slate-100 border-t border-slate-100">
-                <li v-for="m in months" :key="m" class="flex items-center gap-3 px-4 py-3 sm:px-5">
-                  <CalendarDays class="size-4 shrink-0 text-slate-400" />
-                  <span class="min-w-0 flex-1 text-sm text-slate-900">{{ fullDate(monthStart(m)) }} – {{ fullDate(monthEnd(m)) }}</span>
+              <p v-if="duration" class="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-sm text-slate-600 sm:px-5" data-how-long>
+                <CalendarDays class="size-4 shrink-0 text-slate-400" /> <span class="min-w-0 flex-1"><strong class="font-semibold text-slate-900">{{ duration }}</strong><template v-if="runs.length > 1"> in {{ runs.length }} parts: days already paid are skipped</template></span>
+              </p>
+              <ul v-if="runs.length > 1" class="divide-y divide-slate-100 border-t border-slate-100">
+                <li v-for="r in runs" :key="r.from" class="flex items-center gap-3 px-4 py-3 sm:px-5">
+                  <CalendarRange class="size-4 shrink-0 text-slate-400" />
+                  <span class="min-w-0 flex-1 text-sm text-slate-900">{{ rangeText(r) }}</span>
                 </li>
               </ul>
             </div>

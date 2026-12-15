@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Phone, PhoneCall, Send, Clock, ShieldCheck, BadgeCheck, X, MessageCircle, Minus, Plus, Smartphone, Landmark, Banknote, Check, HandCoins } from '@lucide/vue'
+import { ArrowLeft, Phone, PhoneCall, Send, Clock, ShieldCheck, BadgeCheck, X, MessageCircle, Smartphone, Landmark, Banknote, Check, HandCoins } from '@lucide/vue'
 import { useTenant } from '@/composables/useTenant'
 import { useAuthStore } from '@/stores/auth'
 import { now } from '@/lib/now'
@@ -9,15 +9,20 @@ import { copyText } from '@/lib/clipboard'
 import { scrollPageTo } from '@/lib/pageScroll'
 import { whatsappDigits } from '@/lib/phone'
 import { NETWORKS, NETWORK_IDS, prettyPhone, validUgPhone, sendCodeOf, canOpenUssd, dialHref, sendSteps } from '@/lib/networks'
-import { utilityState, nextMonths, monthsLeftToPay, periodDates, monthCount, utilityPaymentLink } from '@/lib/utilities'
+import {
+  utilityState, takeDays, mostToPay, daysFor, amountForDays, durationText, rangesText, rangesOf, frequencyOf, perText, fullDate,
+  utilityPaymentLink,
+} from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import BaseModal from '@/components/BaseModal.vue'
+import PhotoEditor from '@/components/PhotoEditor.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 
 // Tenant pays a utility, the same way as rent (tenant/PayView.vue): straight to the landlord, who confirms it before
-// it counts. Whole months only (1 to 12), the oldest not paid first.
-//   1. /tenant/utilities/:id/pay   months, way to pay (the ones the landlord takes for this utility), the number paid from
+// it counts. Any amount: it pays for whole days of the utility (its amount is for one day, week, month…), the oldest
+// days not paid first, up to a year ahead. The days are worked out from the amount and shown as it is typed.
+//   1. /tenant/utilities/:id/pay   the amount, way to pay (the ones the landlord takes for this utility), the number paid from
 //   2. ?step=send                  mobile money: the steps and the Dial button (coming back opens step 3)
 //   3. ?step=confirm               "Submit this payment?" (bank: after the receipt photo went on WhatsApp; cash: after handing it over)
 //   4. Sent: waiting for the landlord, with Cancel
@@ -30,33 +35,44 @@ const { rental, tenant } = useTenant()
 const u = computed(() => rental.utilityById(props.id) ?? null)
 const mine = computed(() => (u.value && tenant.value ? rental.utilityPaymentsFor(u.value.id, tenant.value.id) : []))
 const state = computed(() => (u.value && tenant.value ? utilityState(u.value, tenant.value, mine.value, now.value) : null))
-const left = computed(() => (u.value && tenant.value ? monthsLeftToPay(u.value, tenant.value, mine.value, now.value) : 0))
+const most = computed(() => (u.value && tenant.value ? mostToPay(u.value, tenant.value, mine.value, now.value) : null)) // up to a year ahead
 const landlordName = computed(() => rental.owner?.full_name || 'Your landlord')
 const waitingAll = computed(() => (tenant.value ? (rental.utilityPaymentsByTenant.get(tenant.value.id) ?? []).filter((p) => p.status === 'pending').length : 0))
 const blocked = computed(() => {
   if (!u.value || !tenant.value) return ''
   if (!u.value.active) return `${landlordName.value} has paused ${u.value.name}. There is nothing to pay.`
-  if (!left.value) return `You have paid ${u.value.name} 12 months ahead. That is the most for now.`
+  if (most.value && !most.value.days) return `You have paid ${u.value.name} a year ahead. That is the most for now.`
   if (waitingAll.value >= 3) return 'You have 3 utility payments waiting for your landlord. Pay again once they are checked.'
   return ''
 })
 
-// ── Months: the months not paid first, up to 12 ──
-const months = ref(1)
+// ── The amount: typed (or one tap), and the days it pays for worked out from it ──
+const amountText = ref('')
+const amount = computed(() => Math.floor(Number(String(amountText.value).replace(/[^\d]/g, '')) || 0))
+const asText = (n) => (n ? Number(n).toLocaleString('en-UG') : '')
+const setAmount = (n) => (amountText.value = asText(n))
+function onAmount(e) {
+  const digits = String(e.target.value).replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '').slice(0, 9)
+  amountText.value = digits ? Number(digits).toLocaleString('en-UG') : ''
+}
+const owedNow = computed(() => state.value?.owedAmount ?? 0)
+const onePeriod = computed(() => (u.value ? { amount: u.value.amount, text: durationText(frequencyOf(u.value).days, u.value) } : null))
+// Filled in once, when where they stand is known: what they owe, else one period (never past a year ahead)
 let picked = false
 watch(
-  [state, left],
+  [state, most],
   () => {
-    if (!state.value || picked) return
-    months.value = Math.min(Math.max(1, state.value.owed.length), Math.max(1, left.value), 12)
+    if (!state.value || !most.value || picked) return
+    const v = owedNow.value || u.value.amount
+    setAmount(most.value.amount && most.value.amount < v ? most.value.amount : v)
     picked = true
   },
   { immediate: true },
 )
-watch(left, (n) => months.value > Math.max(1, n) && (months.value = Math.max(1, n)))
-const maxMonths = computed(() => Math.min(12, Math.max(1, left.value)))
-const periods = computed(() => (u.value && tenant.value ? nextMonths(u.value, tenant.value, mine.value, months.value, now.value) : []))
-const amount = computed(() => (u.value ? u.value.amount * months.value : 0))
+const days = computed(() => (u.value ? daysFor(u.value, amount.value) : 0))
+const take = computed(() => (u.value && tenant.value && days.value ? takeDays(u.value, tenant.value, mine.value, days.value, now.value) : null))
+const dates = computed(() => (take.value ? rangesText(take.value.ranges) : '—'))
+const leftover = computed(() => (u.value && days.value ? amount.value - amountForDays(u.value, days.value) : 0)) // less than a day: not counted
 
 // ── How: the ways the landlord takes for this utility, and has set up ──
 const accounts = computed(() => (tenant.value ? rental.payAccountsOf(tenant.value.landlordId) : []))
@@ -110,9 +126,28 @@ const heroStyle = computed(() =>
       : { background: 'linear-gradient(140deg, #14b8a6, #0f766e 60%, #0a3b38)', color: '#fff' },
 )
 
+const amountError = computed(() => {
+  if (!u.value) return ''
+  if (!amount.value) return 'Enter the amount you are paying.'
+  if (amount.value > 100_000_000) return 'That amount is too large.'
+  if (!days.value) return `${formatUGX(amount.value)} does not pay for one day of ${u.value.name}. Enter at least ${formatUGX(amountForDays(u.value, 1))}.`
+  if (take.value?.tooFar) {
+    return most.value?.days
+      ? `That pays up to ${fullDate(take.value.last)}, more than a year ahead. The most you can pay now is ${formatUGX(most.value.amount)}.`
+      : `You have paid ${u.value.name} a year ahead. That is the most for now.`
+  }
+  return ''
+})
+// Over the amount on the card: how long it pays for, or why it cannot be paid
+const paysLabel = computed(() => {
+  if (!amount.value) return 'Enter the amount'
+  if (!days.value) return 'Not enough'
+  if (amountError.value) return 'Too much'
+  return durationText(days.value, u.value)
+})
 const errors = computed(() => ({
   method: method.value ? '' : 'Choose how you pay.',
-  months: periods.value.length === months.value ? '' : 'That pays more than 12 months ahead.',
+  amount: amountError.value,
   ...(mobile.value
     ? {
         phone: validUgPhone(phone.value) ? '' : 'Enter the Ugandan number you will pay from, for example 0772 123 456.',
@@ -164,10 +199,17 @@ function next() {
 }
 
 // ── Bank: the receipt photo goes to the landlord on WhatsApp, then the submit page ──
+// The photo picked opens in the photo editor first: cut to the receipt, turned if need be, and checked for writing (a
+// photo with no writing anywhere on it is not accepted). The receipt that comes out of it is what is sent.
 const receiptInput = ref(null)
 const receiptFile = ref(null)
+const receiptPick = ref(null) // the photo picked, while it is in the editor
+const receiptEditor = ref(false)
+watch(receiptEditor, (v) => {
+  if (!v) receiptPick.value = null
+})
 const shareError = ref('')
-const receiptText = computed(() => `Hello ${landlordName.value}, this is my payment receipt for ${u.value?.name} of ${formatUGX(amount.value)} (${periodDates(periods.value)}), paid by bank.`)
+const receiptText = computed(() => `Hello ${landlordName.value}, this is my payment receipt for ${u.value?.name} of ${formatUGX(amount.value)} (${dates.value}), paid by bank.`)
 const landlordWa = computed(() => whatsappDigits(rental.owner?.phone))
 function pickReceipt() {
   shareError.value = ''
@@ -178,7 +220,13 @@ async function onReceiptPicked(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
-  receiptFile.value = file
+  receiptPick.value = file
+  receiptEditor.value = true
+}
+async function onReceiptReady(page) {
+  URL.revokeObjectURL(page.url)
+  URL.revokeObjectURL(page.thumb)
+  receiptFile.value = page.file
   await shareReceipt()
 }
 async function shareReceipt() {
@@ -210,7 +258,7 @@ function back() {
 // ── Cancel ──
 const askCancel = ref(false)
 const sentId = ref(null)
-const sentPeriods = ref([])
+const sentDates = ref('')
 const sentAmount = ref(0)
 const askWithdraw = ref(false)
 const withdrawing = ref(false)
@@ -253,14 +301,15 @@ async function submit() {
   try {
     const res = await rental.submitUtilityPayment({
       utilityId: u.value.id,
-      months: months.value,
+      amount: amount.value,
       method: method.value,
       network: mobile.value ? network.value : null,
       payerPhone: mobile.value ? phone.value : null,
       note: method.value === 'bank' && bank.value ? `Bank payment into ${bank.value.bankName ?? 'the bank'} ${bank.value.phone}: receipt photo sent to the landlord on WhatsApp` : null,
     })
     sentId.value = res?.id ?? null
-    sentPeriods.value = res?.periods ?? periods.value
+    // The days the database gave it (the same as shown, unless another payment came in first)
+    sentDates.value = res?.covers?.length ? rangesText(rangesOf({ covers: res.covers })) : dates.value
     sentAmount.value = Number(res?.amount ?? amount.value)
     sent.value = true
     started.value = false
@@ -297,7 +346,7 @@ async function submit() {
         Your payment of <strong class="text-slate-900">{{ formatUGX(sentAmount) }}</strong> for {{ u.name }} is waiting for approval.
       </p>
       <dl class="sheet mx-auto mt-6 max-w-sm divide-y divide-slate-100 px-4 text-left text-sm">
-        <div class="flex justify-between gap-3 py-3"><dt class="text-slate-500">Pays for</dt><dd class="text-right font-semibold text-slate-900">{{ periodDates(sentPeriods) }}</dd></div>
+        <div class="flex justify-between gap-3 py-3"><dt class="text-slate-500">Pays for</dt><dd class="text-right font-semibold text-slate-900">{{ sentDates }}</dd></div>
         <div v-if="method === 'bank' || mobile" class="flex justify-between gap-3 py-3">
           <dt class="text-slate-500">Paid with</dt>
           <dd class="text-right font-medium text-slate-900">
@@ -323,12 +372,12 @@ async function submit() {
         <div class="flex items-center gap-3.5">
           <UtilityIcon :name="u.name" size="lg" />
           <div class="min-w-0 flex-1">
-            <p class="text-xs font-semibold tracking-[0.14em] uppercase opacity-75">{{ months > 1 ? monthCount(months) : 'One month' }}</p>
-            <p class="text-[2rem] leading-tight font-bold tracking-tight tabular-nums">{{ formatUGX(amount) }}</p>
+            <p class="truncate text-xs font-semibold tracking-[0.14em] uppercase opacity-75" data-pay-duration>{{ paysLabel }}</p>
+            <p class="truncate text-[2rem] leading-tight font-bold tracking-tight tabular-nums">{{ formatUGX(amount) }}</p>
           </div>
         </div>
-        <p class="mt-2 text-sm opacity-80">{{ formatUGX(u.amount) }} a month · it pays</p>
-        <p class="text-sm font-bold">{{ periodDates(periods) }}</p>
+        <p class="mt-2 text-sm opacity-80">{{ formatUGX(u.amount) }} {{ perText(u) }} · it pays</p>
+        <p class="text-sm font-bold" data-pay-dates>{{ amountError ? '—' : dates }}</p>
       </div>
 
       <p v-if="blocked" class="mt-5 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">{{ blocked }}</p>
@@ -338,19 +387,21 @@ async function submit() {
       </div>
 
       <form v-else class="mt-5 space-y-5" novalidate @submit.prevent="next">
-        <!-- Months -->
+        <!-- The amount: the days it pays for are worked out from it -->
         <div>
-          <p class="label">Months to pay</p>
-          <div class="flex items-center justify-between gap-3 rounded-2xl bg-white p-2 ring-1 ring-slate-200">
-            <button type="button" class="step-btn" :disabled="months <= 1" aria-label="One month less" @click="months--"><Minus class="size-5" /></button>
-            <div class="text-center">
-              <p class="text-lg font-bold text-slate-900">{{ monthCount(months) }}</p>
-              <p class="text-xs text-slate-500">{{ periodDates(periods) }}</p>
-            </div>
-            <button type="button" class="step-btn" :disabled="months >= maxMonths" aria-label="One month more" @click="months++"><Plus class="size-5" /></button>
+          <label class="label" for="up-amount">Amount you are paying</label>
+          <div class="amt-box">
+            <span class="amt-cur">UGX</span>
+            <input id="up-amount" :value="amountText" class="amt-in tabular-nums" inputmode="numeric" autocomplete="off" data-cap="off" placeholder="0" data-pay-amount @input="onAmount" />
           </div>
-          <p v-if="state?.owed.length" class="mt-1.5 text-xs text-slate-500">{{ monthCount(state.owed.length) }} not paid yet: they are paid first.</p>
-          <p v-if="touched && errors.months" class="field-error mt-1.5">{{ errors.months }}</p>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <button v-if="owedNow && (!most || owedNow <= most.amount)" type="button" class="pick-chip" :class="amount === owedNow && 'pick-on'" data-pay-owed @click="setAmount(owedNow)">What I owe · {{ formatUGX(owedNow) }}</button>
+            <button v-if="onePeriod && onePeriod.amount !== owedNow" type="button" class="pick-chip" :class="amount === onePeriod.amount && 'pick-on'" data-pay-period @click="setAmount(onePeriod.amount)">{{ onePeriod.text }} · {{ formatUGX(onePeriod.amount) }}</button>
+          </div>
+          <p v-if="(touched || amount) && errors.amount" class="field-error mt-1.5" data-pay-error>{{ errors.amount }}</p>
+          <p v-else-if="leftover > 0" class="mt-1.5 text-xs text-slate-500">{{ formatUGX(leftover) }} of it is less than one day, so it does not add a day.</p>
+          <p v-else-if="state?.owedDays" class="mt-1.5 text-xs text-slate-500">You owe {{ formatUGX(state.owedAmount) }} ({{ rangesText(state.owed) }}): the oldest days are paid first.</p>
+          <p v-else class="mt-1.5 text-xs text-slate-500">Pay any amount: the days it pays for are worked out for you.</p>
         </div>
 
         <!-- How (only when the landlord takes more than one way) -->
@@ -410,7 +461,8 @@ async function submit() {
           <button v-if="receiptFile" type="button" class="wa-btn h-13 w-full rounded-2xl text-[15px] font-bold" @click="shareReceipt"><MessageCircle class="size-4.5" /> Send to WhatsApp</button>
           <button v-else type="submit" class="wa-btn h-13 w-full rounded-2xl text-[15px] font-bold"><MessageCircle class="size-4.5" /> {{ payLabel }}</button>
           <p v-if="shareError" class="field-error text-center">{{ shareError }}</p>
-          <p class="text-center text-xs text-slate-500">Pick the photo of your bank receipt and send it to {{ landlordName }}. Then come back here to submit the payment.</p>
+          <p class="text-center text-xs text-slate-500">Pick a clear photo of your bank receipt and send it to {{ landlordName }}. Then come back here to submit the payment.</p>
+          <PhotoEditor v-model="receiptEditor" :file="receiptPick" title="Your bank receipt" done-text="Use this photo" @done="onReceiptReady" />
         </template>
         <button v-else type="submit" class="pay-btn h-13 w-full rounded-2xl text-[15px] font-bold" :style="tint">
           <Phone v-if="mobile" class="size-4.5" /><HandCoins v-else class="size-4.5" /> {{ payLabel }}
@@ -448,7 +500,8 @@ async function submit() {
         <span class="confirm-ico mx-auto flex size-14 items-center justify-center rounded-2xl"><Send class="size-6" /></span>
         <p class="mt-4 text-xs font-semibold tracking-[0.14em] uppercase opacity-80">Submit this payment?</p>
         <p class="mt-1 text-[2.25rem] leading-tight font-extrabold tracking-tight tabular-nums">{{ formatUGX(amount) }}</p>
-        <p class="mt-1 text-sm opacity-85">{{ u.name }} · {{ periodDates(periods) }}</p>
+        <p class="mt-1 text-sm opacity-85">{{ u.name }} · {{ durationText(days, u) }}</p>
+        <p class="mt-0.5 text-sm opacity-85">{{ dates }}</p>
         <p class="mt-0.5 text-sm opacity-85">to {{ landlordName }}<template v-if="mobile"> · {{ net?.short }}</template><template v-else-if="method === 'bank'"> · {{ bank?.bankName }}</template></p>
       </div>
       <p class="confirm-note mt-4 flex items-start gap-2.5 rounded-2xl p-3.5 text-sm">
@@ -488,9 +541,13 @@ async function submit() {
 <style scoped>
 .sum-card { color: var(--color-slate-900); background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200), 0 18px 40px -30px rgb(0 0 0 / 0.35); transition: background 0.25s ease, color 0.25s ease; }
 html.dark .sum-card:not([style]) { background: #000000; }
-.step-btn { display: flex; width: 3rem; height: 3rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.9rem; color: var(--color-brand-700); background: var(--color-brand-50); transition: transform 0.12s ease; }
-.step-btn:active { transform: scale(0.92); }
-.step-btn:disabled { opacity: 0.35; }
+.amt-box { display: flex; height: 3.5rem; align-items: center; gap: 0.6rem; border-radius: 1rem; padding: 0 1rem; background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease; }
+.amt-box:focus-within { box-shadow: inset 0 0 0 1px var(--color-brand-500), 0 0 0 3px var(--color-brand-100); }
+.amt-cur { flex-shrink: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; color: var(--color-slate-400); }
+.amt-in { min-width: 0; flex: 1; border: 0; background: transparent; font-size: 1.25rem; font-weight: 700; color: var(--color-slate-900); outline: none; box-shadow: none; }
+.pick-chip { height: 2rem; border-radius: 9999px; padding: 0 0.8rem; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-600); background: var(--color-slate-100); transition: background-color 0.15s ease, color 0.15s ease; }
+.pick-chip:hover { background: var(--color-slate-200); }
+.pick-on { color: var(--color-brand-700); background: var(--color-brand-50); box-shadow: inset 0 0 0 1px var(--color-brand-200); }
 .way-btn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; border-radius: 1rem; padding: 0.85rem 0.4rem 0.7rem; color: var(--color-slate-700); background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease, background-color 0.15s ease; }
 .way-on { color: var(--color-brand-800); background: var(--color-brand-50); box-shadow: inset 0 0 0 2px var(--color-brand-500); }
 .way-tick { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; width: 1.1rem; height: 1.1rem; align-items: center; justify-content: center; border-radius: 9999px; color: transparent; box-shadow: inset 0 0 0 1.5px var(--color-slate-300); }

@@ -22,11 +22,12 @@ const pushLabel = computed(
   () => ({ on: 'On', off: 'Off', denied: 'Blocked', 'needs-install': 'Needs Home Screen', unsupported: 'Not available' })[push.value] ?? '',
 )
 
-// Tenants: their signed tenancy agreement, uploaded by the landlord (its own page)
+// Tenants: their tenancy agreement, uploaded by the landlord (its own page). Nothing on the right once there
+// is one; "Not yet" until then.
 const { rental, tenant } = useTenant()
 const agreementValue = computed(() => {
   if (!rental.loaded || !tenant.value) return ''
-  return rental.tenant_agreements.some((a) => a.tenantId === tenant.value.id) ? 'Added' : 'Not yet'
+  return rental.tenant_agreements.some((a) => a.tenantId === tenant.value.id) ? '' : 'Not yet'
 })
 
 // The original options; only the look is new. Account details + Change password open from the profile card.
@@ -35,7 +36,7 @@ const groups = computed(() => [
     ? [
         {
           title: 'Your home',
-          items: [{ to: 'agreement', icon: ScrollText, tile: 'tile-violet', label: 'Tenancy agreement', hint: 'See the signed agreement your landlord uploaded', value: agreementValue.value }],
+          items: [{ to: 'agreement', icon: ScrollText, tile: 'tile-violet', label: 'Tenancy agreement', hint: 'See the tenancy agreement your landlord uploaded', value: agreementValue.value }],
         },
       ]
     : []),

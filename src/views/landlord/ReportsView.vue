@@ -11,7 +11,7 @@ import { downloadPDF, landlordOf } from '@/lib/pdfReport'
 import { useFilter } from '@/composables/useFilter'
 import { useRentAnalytics, compactUGX, longMonth } from '@/composables/useRentAnalytics'
 import { formatUGX, formatDate, formatPeriod } from '@/utils/format'
-import { fullDate, periodDates, utilityPaidWith } from '@/utils/utilityMonths'
+import { fullDate, coverText, utilityPaidWith } from '@/utils/utilityMonths'
 import { receiptNumber } from '@/lib/receiptImage'
 import AdminHeader from '@/components/admin/AdminHeader.vue'
 import Panel from '@/components/admin/Panel.vue'
@@ -199,7 +199,7 @@ async function downloadReport() {
                 { label: 'Tenant', value: (p) => tenantName(p.tenantId) },
                 { label: 'House', value: (p) => houseOf(p.tenantId) },
                 { label: 'Utility', value: (p) => p.utilityName },
-                { label: 'Days it pays for', value: (p) => periodDates(p.periods, true) },
+                { label: 'Days it pays for', value: (p) => coverText(p, true) },
                 { label: 'Amount (UGX)', value: (p) => p.amount },
                 { label: 'Paid with', value: (p) => utilityPaidWith(p) },
                 { label: 'Recorded by', value: (p) => (p.submittedRole === 'landlord' ? 'You' : 'Tenant') },

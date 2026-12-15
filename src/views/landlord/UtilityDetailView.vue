@@ -5,13 +5,14 @@ import { ArrowLeft, EllipsisVertical, Pencil, Pause, Play, Trash2, HandCoins, Re
 import { useRentalStore } from '@/stores/rental'
 import { askConfirm } from '@/composables/useConfirm'
 import { takeFlash } from '@/lib/flash'
+import { perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import DropMenu from '@/components/admin/DropMenu.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityDetail from '@/components/utilities/UtilityDetail.vue'
 
 // One utility (landlord): the three-dot menu at the top right edits it (its own page, UtilityFormView.vue), pauses or
-// deletes it; the page itself (components/utilities/UtilityDetail.vue) shows this month tenant by tenant, every
+// deletes it; the page itself (components/utilities/UtilityDetail.vue) shows where each tenant stands today, every
 // payment with its receipt, and its settings.
 const props = defineProps({ id: { type: String, required: true } })
 const rental = useRentalStore()
@@ -41,7 +42,7 @@ async function toggle() {
   await askConfirm({
     title: on ? `Turn ${u.name} on again?` : `Pause ${u.name}?`,
     text: on
-      ? `Tenants pay it again from this month (${formatUGX(u.amount)} a month). They are told now. The months it was paused are not owed.`
+      ? `Tenants pay it again from today (${formatUGX(u.amount)} ${perText(u)}). They are told now. The days it was paused are not owed.`
       : 'Nobody is asked to pay it while it is paused. Payments already made stay in your records.',
     confirm: on ? 'Turn on' : 'Pause it',
     tone: on ? 'brand' : 'danger',
@@ -93,7 +94,7 @@ async function remove() {
           </button>
           <button type="button" class="menu-item" @click="close(); toggle()">
             <span class="menu-ico" :class="utility.active ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'"><component :is="utility.active ? Pause : Play" class="size-4" /></span>
-            <span class="flex-1 text-left">{{ utility.active ? 'Pause' : 'Turn on again' }}<span class="menu-sub">{{ utility.active ? 'Nobody pays it for now' : 'Tenants pay it from this month' }}</span></span>
+            <span class="flex-1 text-left">{{ utility.active ? 'Pause' : 'Turn on again' }}<span class="menu-sub">{{ utility.active ? 'Nobody pays it for now' : 'Tenants pay it from today' }}</span></span>
           </button>
           <RouterLink :to="{ path: '/landlord/utilities', query: { tab: 'records', u: utility.id } }" class="menu-item" @click="close()">
             <span class="menu-ico bg-sky-50 text-sky-700"><Receipt class="size-4" /></span>

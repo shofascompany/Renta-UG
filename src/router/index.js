@@ -53,6 +53,8 @@ const routes = [
   { path: '/r/:code?', name: 'room', component: () => import('@/views/RoomWelcomeView.vue'), meta: { public: true } },
   // "Log in" from a room: email → password (has an account) or a new password (new), then into the room
   { path: '/r/:code/join', name: 'room-join', component: () => import('@/views/RoomJoinView.vue'), meta: { public: true } },
+  // A room that already has a tenant with an account: "Sign in" → their account's email shown, its password → their dashboard
+  { path: '/r/:code/sign-in', name: 'room-sign-in', component: () => import('@/views/RoomSignInView.vue'), meta: { public: true } },
   // Android: install the app, then open it (everyone else goes straight to sign-in)
   { path: '/join', redirect: '/' }, // old links: no phone has to install the app any more
 

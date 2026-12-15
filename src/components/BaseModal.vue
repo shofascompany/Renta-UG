@@ -56,7 +56,7 @@ function move(e) {
 function up() {
   if (startY === null) return
   if (drag.value > 110) open.value = false
-  else drag.value = 0
+  drag.value = 0 // back in place (also when the page keeps it open, e.g. "Discard what you entered?" → Keep)
   startY = null
 }
 </script>

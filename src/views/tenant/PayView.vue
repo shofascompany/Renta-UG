@@ -13,6 +13,7 @@ import { whatsappDigits } from '@/lib/phone'
 import { NETWORKS, NETWORK_IDS, prettyPhone, validUgPhone, sendCodeOf, canOpenUssd, dialHref, sendSteps } from '@/lib/networks'
 import BaseModal from '@/components/BaseModal.vue'
 import PaymentCoverage from '@/components/PaymentCoverage.vue'
+import PhotoEditor from '@/components/PhotoEditor.vue'
 
 // Tenant pays rent with mobile money, straight to the landlord's own number. Renta UG has no payment provider, so it
 // cannot see the money: the tenant pays from their phone and submits it, and the landlord checks it against their own
@@ -171,8 +172,15 @@ function confirmAndPay() {
 // The tenant picks the photo; the phone's share list opens with it (choose WhatsApp, then the landlord). A web page
 // cannot attach a photo to one WhatsApp chat directly. Where sharing photos isn't possible, the landlord's WhatsApp
 // chat opens with the message and the tenant attaches the photo there. Either way the submit page is next.
+// The photo picked opens in the photo editor first: cut to the receipt, turned if need be, and checked for writing (a
+// photo with no writing anywhere on it is not accepted). The receipt that comes out of it is what is sent.
 const receiptInput = ref(null)
 const receiptFile = ref(null)
+const receiptPick = ref(null) // the photo picked, while it is in the editor
+const receiptEditor = ref(false)
+watch(receiptEditor, (v) => {
+  if (!v) receiptPick.value = null
+})
 const shareError = ref('')
 const receiptText = computed(
   () => `Hello ${landlordName.value}, this is my payment receipt for rent of ${formatUGX(amount.value)}, paid by bank.`,
@@ -187,7 +195,13 @@ async function onReceiptPicked(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
-  receiptFile.value = file
+  receiptPick.value = file
+  receiptEditor.value = true
+}
+async function onReceiptReady(page) {
+  URL.revokeObjectURL(page.url)
+  URL.revokeObjectURL(page.thumb)
+  receiptFile.value = page.file
   await shareReceipt()
 }
 async function shareReceipt() {
@@ -414,7 +428,8 @@ async function submit() {
             <MessageCircle class="size-4.5" /> Send payment receipt on WhatsApp
           </button>
           <p v-if="shareError" class="field-error text-center">{{ shareError }}</p>
-          <p class="text-center text-xs text-slate-500">Pick the photo of your bank receipt and send it to {{ landlordName }}. Then come back here to submit the payment.</p>
+          <p class="text-center text-xs text-slate-500">Pick a clear photo of your bank receipt and send it to {{ landlordName }}. Then come back here to submit the payment.</p>
+          <PhotoEditor v-model="receiptEditor" :file="receiptPick" title="Your bank receipt" done-text="Use this photo" @done="onReceiptReady" />
         </template>
         <p v-if="mobile" class="flex items-center justify-center gap-1.5 text-xs text-slate-400"><ShieldCheck class="size-3.5" /> You enter your PIN only in the {{ net?.short ?? 'network' }} menu. Renta UG never asks for it.</p>
         <p v-else class="flex items-center justify-center gap-1.5 text-center text-xs text-slate-400"><ShieldCheck class="size-3.5 shrink-0" /> Submit only after you have paid. {{ landlordName }} checks it before it counts.</p>

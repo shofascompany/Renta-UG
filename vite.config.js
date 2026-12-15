@@ -26,6 +26,9 @@ export default defineConfig(({ mode }) => {
       minify: true,
       cssMinify: true,
       reportCompressedSize: false,
+      // The PDF viewer (pdf.js "legacy", for older phones: lib/pdfjs.js) is one chunk just over 500 kB. It loads only
+      // when a PDF is opened, never with the app.
+      chunkSizeWarningLimit: 600,
     },
     server: {
       // `npm run dev --host` hands --host to npm (as npm_config_host), not to vite — honour it here.

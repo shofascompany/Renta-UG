@@ -1,15 +1,28 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { KeyRound, House, ScanLine } from '@lucide/vue'
+import { KeyRound, House, ScanLine, LogOut } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRentalStore } from '@/stores/rental'
+import { useSignOut } from '@/composables/useSignOut'
 import RoomScanner from '@/components/RoomScanner.vue'
 import { loadPendingRoom, clearPendingRoom, roomTitle, claimProblem, isRoomCode, formatRoomCode } from '@/lib/roomCode'
 
 // Tenant: shown until their account is connected to a house or room. Either the landlord's 6-character connection code,
-// or the 8-digit room code on the room's QR code (scan it, or type it here).
+// or the 8-digit room code on the room's QR code (scan it, or type it here). The only other way out is Sign out, under
+// the code (no settings until they are connected).
 const auth = useAuthStore()
 const rental = useRentalStore()
+const signOut = useSignOut()
+const leaving = ref(false)
+async function leave() {
+  if (leaving.value) return
+  leaving.value = true
+  try {
+    await signOut()
+  } catch {
+    leaving.value = false
+  }
+}
 
 const code = ref('')
 const busy = ref(false)
@@ -109,7 +122,10 @@ function forgetPending() {
       </button>
     </form>
 
-    <p v-if="auth.user?.email" class="mt-6 text-center text-xs text-slate-400">Signed in as {{ auth.user.email }}</p>
+    <button type="button" class="btn-secondary mt-4 h-12 w-full rounded-2xl" :disabled="leaving || busy" :data-busy="leaving" data-connect-sign-out @click="leave">
+      <LogOut class="size-4" /> {{ leaving ? 'Signing out…' : 'Sign out' }}
+    </button>
+    <p v-if="auth.user?.email" class="mt-3 text-center text-xs text-slate-400">Signed in as {{ auth.user.email }}</p>
     <RoomScanner v-model="scanOpen" @code="onScanned" />
   </div>
 </template>

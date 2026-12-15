@@ -125,11 +125,12 @@ const landlordTopics = computed(() => [
         a: ['Add them as managed by you. You record their payments and they still get their rent recorded. If they get a smartphone later, give them app access from their room: they sign in with their phone number and create a password.'],
       },
       {
-        q: 'How do I keep a tenant’s signed agreement?',
+        q: 'How do I keep a tenant’s tenancy agreement?',
         steps: [
           'Open the tenant’s page (for a tenant without a smartphone: Managed accounts → their account).',
-          'Under Tenancy agreement tap Upload, then Take a photo (the camera opens) or From the phone.',
-          'Check the photo is clear and tap Upload. Only you and that tenant can open it, for their whole stay.',
+          'Under Tenancy agreement tap Upload: the camera opens. Take a photo of each page (up to 10), or tap the photos icon at the bottom right to choose them from the phone. Then tap the stack of photos at the bottom left.',
+          'Check each page is clear (swipe to see the next one), then tap Upload: the pages are saved as one PDF. Only you and that tenant can open it, for their whole stay.',
+          'To change or delete it later, open the agreement and tap ⋮ next to the zoom buttons.',
         ],
       },
       {
@@ -279,7 +280,7 @@ const tenantTopics = computed(() => [
       },
       {
         q: 'Where is my tenancy agreement?',
-        a: ['Open Settings → Tenancy agreement (it is also on My home). It shows the photo of the signed agreement your landlord uploaded: tap it to open it full size. Only you and your landlord can open it.'],
+        a: ['Open Settings → Tenancy agreement (it is also on My home). It shows the tenancy agreement your landlord uploaded: tap it to open it. Only you and your landlord can open it.'],
       },
       {
         q: 'How do I move out?',

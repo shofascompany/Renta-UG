@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ArrowLeft, Zap, Wallet, Clock, HandCoins, ChevronRight, Pause, Users, Smartphone, Landmark, Banknote } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { now } from '@/lib/now'
-import { kampalaMonth, payersText } from '@/lib/utilities'
+import { kampalaMonth, payersText, perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import SuperHero from '@/components/super/SuperHero.vue'
 import StatTile from '@/components/super/StatTile.vue'
@@ -60,7 +60,7 @@ const shown = ref(20)
               <span class="truncate font-bold text-slate-900">{{ u.name }}</span>
               <span v-if="!u.active" class="au-paused"><Pause class="size-3" /> Paused</span>
             </span>
-            <span class="block text-sm font-semibold text-slate-700 tabular-nums">{{ formatUGX(u.amount) }} <span class="font-medium text-slate-400">a month</span></span>
+            <span class="block text-sm font-semibold text-slate-700 tabular-nums">{{ formatUGX(u.amount) }} <span class="font-medium text-slate-400">{{ perText(u) }}</span></span>
             <span class="mt-0.5 flex items-center gap-1.5 truncate text-xs text-slate-500">
               <Users class="size-3.5 shrink-0" /> <span class="truncate">{{ whoPays(u) }} · {{ payersCount(u) }} pay</span>
               <component :is="METHOD_ICON[m]" v-for="m in u.methods" :key="m" class="size-3.5 shrink-0 text-slate-400" />

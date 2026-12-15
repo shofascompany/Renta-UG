@@ -10,7 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useRentAnalytics, compactUGX, longMonth } from '@/composables/useRentAnalytics'
 import { formatUGX, formatDate, millionsUGX } from '@/utils/format'
 import { now } from '@/lib/now'
-import { UTILITY_SUGGESTIONS, utilityState, kampalaMonth, monthLong } from '@/lib/utilities'
+import { UTILITY_SUGGESTIONS, utilityState, kampalaMonth, monthLong, perText } from '@/lib/utilities'
 import Panel from '@/components/admin/Panel.vue'
 import ListRow from '@/components/admin/ListRow.vue'
 import PayStatus from '@/components/PayStatus.vue'
@@ -122,18 +122,14 @@ const utilityCards = computed(() => {
     const pays = rental.utilityPaymentsByUtility.get(u.id) ?? []
     const payers = u.active ? rental.payersOf(u) : []
     let paid = 0
-    let due = 0
     for (const t of payers) {
-      const s = utilityState(u, t, pays.filter((p) => p.tenantId === t.id), at)
-      if (s.thisMonth === 'paid') paid++
-      else if (s.thisMonth === 'due') due++
+      if (utilityState(u, t, pays.filter((p) => p.tenantId === t.id), at).now === 'paid') paid++
     }
-    return { u, payers: payers.length, paid, due }
+    return { u, payers: payers.length, paid }
   })
 })
+// The card shows this month's total, the list and the add button (no count boxes)
 const utilityTotals = computed(() => ({
-  on: utilityCards.value.filter((c) => c.u.active).length,
-  due: utilityCards.value.reduce((s, c) => s + c.due, 0),
   monthIn: rental.utility_payments
     .filter((p) => p.status === 'confirmed' && String(p.paidOn).slice(0, 7) === utilityMonth.value)
     .reduce((s, p) => s + p.amount, 0),
@@ -345,29 +341,14 @@ const addUtility = (name = '') => router.push({ path: '/landlord/utilities/new',
               </button>
             </div>
 
-            <div class="mt-4 grid grid-cols-3 gap-2 px-4 sm:gap-3 sm:px-5">
-              <div class="rounded-2xl bg-slate-50 p-3">
-                <p class="text-xs text-slate-500">On</p>
-                <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ utilityTotals.on }}</p>
-              </div>
-              <RouterLink :to="{ path: '/landlord/utilities' }" class="rounded-2xl p-3 transition" :class="utilityTotals.due ? 'bg-amber-50 hover:bg-amber-100/70' : 'bg-slate-50 hover:bg-slate-100'">
-                <p class="truncate text-xs" :class="utilityTotals.due ? 'text-amber-700' : 'text-slate-500'">Yet to pay</p>
-                <p class="mt-0.5 text-lg font-bold tabular-nums" :class="utilityTotals.due ? 'text-amber-800' : 'text-slate-900'">{{ utilityTotals.due }}</p>
-              </RouterLink>
-              <RouterLink :to="{ path: '/landlord/utilities', query: { tab: 'record' } }" class="rounded-2xl bg-slate-50 p-3 transition hover:bg-slate-100">
-                <p class="truncate text-xs text-slate-500">To confirm</p>
-                <p class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums">{{ rental.pendingUtilityPayments.length }}</p>
-              </RouterLink>
-            </div>
-
-            <!-- Each utility: how many paid this month -->
+            <!-- Each utility: how many are paid up to date -->
             <div class="dash-ut-row flex gap-2.5 overflow-x-auto px-4 pt-4 pb-4 sm:px-5 sm:pb-5">
               <RouterLink v-for="c in utilityCards" :key="c.u.id" :to="`/landlord/utilities/${c.u.id}`" class="dash-ut" :class="!c.u.active && 'dash-ut-off'">
                 <div class="flex items-center gap-2.5">
                   <UtilityIcon :name="c.u.name" size="sm" />
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-sm font-semibold text-slate-900">{{ c.u.name }}</p>
-                    <p class="truncate text-xs text-slate-500 tabular-nums">{{ formatUGX(c.u.amount) }} a month</p>
+                    <p class="truncate text-xs text-slate-500 tabular-nums">{{ formatUGX(c.u.amount) }} {{ perText(c.u) }}</p>
                   </div>
                 </div>
                 <template v-if="c.u.active && c.payers">
@@ -377,10 +358,6 @@ const addUtility = (name = '') => router.push({ path: '/landlord/utilities/new',
                 <p v-else-if="c.u.active" class="mt-3 text-[11px] text-slate-400">No tenant pays it yet</p>
                 <p v-else class="mt-3 flex items-center gap-1 text-[11px] text-slate-400"><Pause class="size-3" /> Paused</p>
               </RouterLink>
-              <button type="button" class="dash-ut dash-ut-add" @click="addUtility()">
-                <span class="dash-ut-plus"><Plus class="size-4" stroke-width="2.6" /></span>
-                <span class="text-sm font-semibold">Add another</span>
-              </button>
             </div>
           </template>
 
@@ -595,9 +572,6 @@ html.dark .rev-tile .rev-sub, html.dark .rev-tile .rev-chev { color: #a7f3d0; }
 .dash-ut-off { opacity: 0.7; }
 .dash-ut-bar { height: 0.375rem; overflow: hidden; border-radius: 9999px; background: var(--color-slate-100); }
 .dash-ut-bar > span { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #34d399, #059669); transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
-.dash-ut-add { display: flex; width: 9rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem; color: var(--color-brand-700); background: var(--color-brand-50); box-shadow: none; border: 2px dashed var(--color-brand-200); }
-.dash-ut-add:hover { box-shadow: none; border-color: var(--color-brand-400); }
-.dash-ut-plus { display: flex; width: 2rem; height: 2rem; align-items: center; justify-content: center; border-radius: 9999px; color: #fff; background: linear-gradient(140deg, #2dd4bf, #0f766e); }
 .dash-starter { display: flex; align-items: center; gap: 0.6rem; border-radius: 1rem; padding: 0.55rem 0.7rem 0.55rem 0.55rem; background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); transition: box-shadow 0.15s ease, transform 0.12s ease; }
 .dash-starter:hover { box-shadow: inset 0 0 0 1.5px var(--color-brand-300); }
 .dash-starter:active { transform: scale(0.97); }

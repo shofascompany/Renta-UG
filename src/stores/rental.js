@@ -9,6 +9,7 @@ import { paymentKey } from '@/utils/paymentGroups'
 import { utilityApplies } from '@/utils/utilityMonths'
 import { timeNow } from '@/lib/now'
 import { SITE } from '@/lib/site'
+import { MAX_FILE_MB as AGREEMENT_MAX_MB } from '@/lib/agreement'
 
 // Sender line for a landlord's message, shown under the "Renta UG" title
 export function landlordSenderLine() {
@@ -28,11 +29,25 @@ const NEEDS_DB_UPDATE = 'This needs a database update: run database/update_exist
 
 // Files people upload (database/65, 77): what is allowed, checked here and again by the storage bucket itself
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
-const AGREEMENT_TYPES = PHOTO_TYPES // a photo of the signed agreement (older PDFs still open)
+// The signed tenancy agreement: one PDF (made in the app from photos of its pages), 50 MB at most (database/80,
+// lib/agreement.js)
+const AGREEMENT_TYPES = ['application/pdf']
 function checkFile(file, types, maxMb, what) {
   if (!file) throw new Error('Choose a file first.')
   if (!types.includes(file.type)) throw new Error(`Choose ${what}.`)
   if (file.size > maxMb * 1024 * 1024) throw new Error(`That file is too big. The most is ${maxMb} MB.`)
+}
+// What the storage said when an agreement file was refused, in words. A database without database/80 still takes
+// photos only, of 10 MB at most.
+function agreementUploadError(err, file) {
+  const m = String(err?.message ?? '')
+  if (/bucket not found/i.test(m)) return NEEDS_DB_UPDATE
+  if (/mime|content.?type|not supported/i.test(m)) return NEEDS_DB_UPDATE // a PDF: only database/80 takes it
+  if (/maximum allowed size|too large|payload|413/i.test(m)) {
+    const size = `${(file.size / 1024 / 1024).toFixed(1)} MB`
+    return file.size > 10 * 1024 * 1024 ? `That file is ${size}. ${NEEDS_DB_UPDATE}` : `That file is too big to upload (${size}).`
+  }
+  return m || 'The upload stopped. Check your internet and try again.'
 }
 // A file name safe for storage paths: letters, digits, dot, dash
 const safeName = (name) => String(name).toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/-+/g, '-').slice(-60) || 'file'
@@ -213,22 +228,24 @@ const map = {
     landlordSavedAt: r.landlord_saved_at,
     tenantSavedAt: r.tenant_saved_at,
   }),
-  // Utilities a landlord charges each month on top of rent: water, electricity, garbage collection… (database/79)
+  // Utilities a landlord charges on top of rent: water, electricity, garbage collection… (database/79)
   utilities: (r) => ({
     id: r.id,
     landlordId: r.landlord_id,
     name: r.name,
-    amount: Number(r.amount), // each month
+    amount: Number(r.amount), // for one period: a day, a week, a month (30 days)… (frequency)
+    frequency: r.frequency ?? 'monthly', // daily | weekly | monthly | quarterly | half_yearly | yearly
     methods: r.methods ?? ['mobile_money', 'cash'], // the ways tenants may pay: mobile_money | bank | cash
     rentalIds: r.rental_ids ?? [], // who pays: these rentals' rooms and these houses (both empty = every tenant)
     propertyIds: r.property_ids ?? [],
     note: r.note ?? null,
     active: r.active !== false, // paused = nobody is asked to pay it
-    startsOn: r.starts_on, // months are owed from this month
+    startsOn: r.starts_on, // days are owed from this day
     createdAt: r.created_at,
     updatedAt: r.updated_at ?? r.created_at,
   }),
-  // A payment of one utility, for one or more whole months (periods: 'YYYY-MM')
+  // A payment of one utility: the whole days its amount pays for (covers: 'YYYY-MM-DD/YYYY-MM-DD', days: how many;
+  // a payment made before days were counted has only its months: periods 'YYYY-MM')
   utility_payments: (r) => ({
     id: r.id,
     utilityId: r.utility_id,
@@ -236,6 +253,8 @@ const map = {
     tenantId: r.tenant_id,
     utilityName: r.utility_name, // as it was named when paid
     amount: Number(r.amount),
+    covers: (r.covers ?? []).slice().sort(),
+    days: r.days == null ? null : Number(r.days),
     periods: (r.periods ?? []).slice().sort(),
     method: r.method, // mobile_money | bank | cash
     network: r.network ?? null,
@@ -1365,28 +1384,64 @@ export const useRentalStore = defineStore('rental', {
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600)
       return error ? null : data.signedUrl
     },
-    // A photo of the signed agreement (from the phone or the camera, database/77). It runs for the tenant's stay:
-    // no dates are typed. Only this landlord and this tenant can open it (database/65).
-    async uploadAgreement({ tenantId, file }) {
-      checkFile(file, AGREEMENT_TYPES, 10, 'a photo (JPG, PNG or WebP)')
+    // The signed agreement of a tenant (database/65, 77, 80): one PDF, made in the app from photos of its pages
+    // (lib/agreement.js), uploaded as it is. It runs for the tenant's stay: no dates are typed. Only this landlord and
+    // this tenant can open it (database/65).
+    // It replaces the agreement there was: the new files are saved first, and only then are the old ones deleted, so
+    // a failed upload (weak signal…) keeps the old agreement and leaves nothing half-done. onProgress(done, total).
+    async uploadAgreementFiles({ tenantId, files, onProgress }) {
+      if (!files?.length) throw new Error('Add the pages of the agreement first.')
+      if (files.length > 1) throw new Error('The agreement is uploaded as one PDF.')
+      checkFile(files[0], AGREEMENT_TYPES, AGREEMENT_MAX_MB, 'a PDF')
       const auth = useAuthStore()
-      const path = `${auth.user.id}/${tenantId}/${Date.now()}-${safeName(file.name)}`
-      const up = await supabase.storage.from('agreements').upload(path, file, { contentType: file.type, upsert: false })
-      if (up.error) throw new Error(/bucket not found/i.test(up.error.message) ? NEEDS_DB_UPDATE : up.error.message)
-      const { error } = await supabase.from('tenant_agreements').insert({
-        tenant_id: tenantId,
-        file_path: path,
-        file_name: file.name.slice(0, 120),
-      })
-      if (error) {
-        await supabase.storage.from('agreements').remove([path]).catch(() => {})
-        throw new Error(/tenant_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      const batch = Date.now()
+      const saved = [] // { path, id }: undone if a later file fails
+      try {
+        for (const [i, file] of files.entries()) {
+          onProgress?.(i, files.length)
+          const path = `${auth.user.id}/${tenantId}/${batch}-p${String(i + 1).padStart(2, '0')}-${safeName(file.name)}`
+          const up = await supabase.storage.from('agreements').upload(path, file, { contentType: file.type, upsert: false })
+          if (up.error) throw new Error(agreementUploadError(up.error, file))
+          saved.push({ path, id: null })
+          const { data, error } = await supabase
+            .from('tenant_agreements')
+            .insert({ tenant_id: tenantId, file_path: path, file_name: file.name.slice(0, 120) })
+            .select('id')
+            .single()
+          if (error) throw new Error(/tenant_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+          saved.at(-1).id = data.id
+        }
+      } catch (e) {
+        const ids = saved.map((s) => s.id).filter(Boolean)
+        try {
+          if (ids.length) await supabase.from('tenant_agreements').delete().in('id', ids)
+          if (saved.length) await supabase.storage.from('agreements').remove(saved.map((s) => s.path))
+        } catch {
+          /* offline: the half-saved files are not shown (lib/agreement.js) and go with the next upload */
+        }
+        throw e instanceof Error && e.message ? e : new Error('The upload stopped. Check your internet and try again.')
+      }
+      onProgress?.(files.length, files.length)
+      // The old agreement goes: every other file of this tenant (also any left over from an earlier change)
+      try {
+        const newPaths = new Set(saved.map((s) => s.path))
+        const { data: rows } = await supabase.from('tenant_agreements').select('id, file_path').eq('tenant_id', tenantId)
+        const old = (rows ?? []).filter((r) => !newPaths.has(r.file_path))
+        if (old.length) {
+          const { error } = await supabase.from('tenant_agreements').delete().in('id', old.map((r) => r.id))
+          if (!error) await supabase.storage.from('agreements').remove(old.map((r) => r.file_path))
+        }
+      } catch {
+        /* the new agreement is saved and shown; what is left of the old one goes with the next change */
       }
       await this.reload('tenant_agreements')
     },
-    async deleteAgreement(a) {
-      must(await supabase.from('tenant_agreements').delete().eq('id', a.id))
-      await supabase.storage.from('agreements').remove([a.filePath]).catch(() => {})
+    // The whole agreement of a tenant (every page) is deleted
+    async deleteTenantAgreement(tenantId) {
+      const list = this.tenant_agreements.filter((a) => a.tenantId === tenantId)
+      if (!list.length) return
+      must(await supabase.from('tenant_agreements').delete().in('id', list.map((a) => a.id)))
+      await supabase.storage.from('agreements').remove(list.map((a) => a.filePath)).catch(() => {})
       await this.reload('tenant_agreements')
     },
     async uploadPropertyPhoto(propertyId, file) {
@@ -1462,7 +1517,7 @@ export const useRentalStore = defineStore('rental', {
       return data
     },
     // Landlord: add (id null) or change a utility → its id. Tenants it applies to are told.
-    saveUtility({ id = null, name, amount, methods, rentalIds = [], propertyIds = [], note = '', active = true }) {
+    saveUtility({ id = null, name, amount, frequency = 'monthly', methods, rentalIds = [], propertyIds = [], note = '', active = true }) {
       return this.utilityRpc(
         'save_utility',
         {
@@ -1474,6 +1529,7 @@ export const useRentalStore = defineStore('rental', {
           p_property_ids: propertyIds,
           p_note: note?.trim() || null,
           p_active: active,
+          p_frequency: frequency || 'monthly',
         },
         ['utilities'],
       )
@@ -1482,20 +1538,19 @@ export const useRentalStore = defineStore('rental', {
     deleteUtility(id) {
       return this.utilityRpc('delete_utility', { p_id: id }, ['utilities', 'utility_payments'])
     },
-    // Tenant: pay `months` months of a utility (waits for the landlord). Landlord: record what a tenant paid
-    // (tenantId, amount), which counts at once. → { id, periods, amount, status }
-    submitUtilityPayment({ utilityId, months = 1, method, network = null, payerPhone = null, note = null, tenantId = null, amount = null }) {
+    // Pay any amount of a utility: it pays for whole days, the oldest not paid first. Tenant: waits for the landlord.
+    // Landlord: records what a tenant paid (tenantId), which counts at once. → { id, covers, days, periods, amount, status }
+    submitUtilityPayment({ utilityId, amount, method, network = null, payerPhone = null, note = null, tenantId = null }) {
       return this.utilityRpc(
         'submit_utility_payment',
         {
           p_utility_id: utilityId,
-          p_months: months,
+          p_amount: Math.floor(Number(amount)),
           p_method: method,
           p_network: network,
           p_payer_phone: payerPhone,
           p_note: note?.trim() || null,
           p_tenant_id: tenantId,
-          p_amount: amount == null || amount === '' ? null : Math.round(Number(amount)),
         },
         ['utility_payments', 'notifications', 'staff_notifications'],
       )

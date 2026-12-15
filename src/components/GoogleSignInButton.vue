@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, useSlots } from 'vue'
-import { Loader2 } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { googleAvailable, googleButtonShown, prepareGoogle, releaseGoogle } from '@/lib/googleSignIn'
 
@@ -10,7 +9,10 @@ import { googleAvailable, googleButtonShown, prepareGoogle, releaseGoogle } from
 //   mode 'link'   → Settings: links Google to the signed-in account. Emits 'done' ({ email }).
 //   mode 'capture' → a tenant finishing the account their landlord set up: gives their Google email. Emits 'done'
 //                   ({ email }); Google is linked when the account is finished (auth.completeTenantAccount).
+//   mode 'room'   → a room's sign-in page (prop `room`: its code): only the tenant who lives there. Emits 'done'
+//                   ({ status: 'signed_in' | 'changed' }) or 'link-required' ({ email }); anyone else sees why not.
 // Closing Google's popup changes nothing: the button simply stays.
+// Loading (Google's button on its way, or signing in): four dots in Google's colours, no words on screen.
 // Not set up yet (no VITE_GOOGLE_CLIENT_ID): a placeholder in Google's style that says so when tapped.
 // In the store app (Capacitor) there is no Google button at all: Google refuses sign-in there.
 // Slot "beside": another button in the same row (e.g. Scan to connect). Messages go under the whole row.
@@ -19,6 +21,7 @@ const props = defineProps({
   context: { type: String, default: 'signin' }, // Google's wording in its popup: signin | signup | use
   disabled: { type: Boolean, default: false },
   terms: { type: Boolean, default: true }, // "continuing creates your account; you agree to…"
+  room: { type: String, default: '' }, // mode 'room': the room's code
 })
 const emit = defineEmits(['done', 'link-required', 'busy'])
 const auth = useAuthStore()
@@ -32,7 +35,8 @@ const state = ref(available ? 'loading' : 'off') // loading | ready | unavailabl
 const busy = ref(false)
 const error = ref('')
 const notOn = ref(false) // the placeholder was tapped
-const busyText = computed(() => ({ link: 'Linking Google…', capture: 'Getting your Google email…' })[props.mode] ?? 'Signing you in with Google…')
+// Read out by screen readers only: on screen the dots say it
+const busyLabel = computed(() => ({ link: 'Linking Google…', capture: 'Getting your Google email…' })[props.mode] ?? 'Signing you in with Google…')
 
 // Google's button has a fixed width (200–400 px). Alone it fills its space; with a button beside it, half the row.
 // Google's frame reaches 10 px past each side of its button (room for its focus ring), so the gap is 10 px: the frame
@@ -85,6 +89,13 @@ async function onCredential(credential) {
       emit('done', await auth.linkGoogle(credential))
     } else if (props.mode === 'capture') {
       emit('done', await auth.googleCapture(credential))
+    } else if (props.mode === 'room') {
+      const res = await auth.roomGoogleSignIn(props.room, credential)
+      if (res.status === 'link_required') emit('link-required', { email: res.email })
+      else {
+        keepBusy = true // the page moves on: the dashboard, or back to the room's welcome page
+        emit('done', res)
+      }
     } else {
       const res = await auth.googleSignIn(credential)
       if (res.status === 'link_required') emit('link-required', { email: res.email })
@@ -132,11 +143,14 @@ onBeforeUnmount(() => {
     <div ref="row" class="gbtn-row">
       <div v-if="shown" class="gbtn-cell" :class="$slots.beside ? 'shrink-0' : 'flex-1'" :style="cellStyle">
         <!-- Set up: Google's own button -->
-        <div v-if="available" class="gbtn" :class="{ 'is-off': busy || disabled }">
+        <div v-if="available" class="gbtn" :class="{ 'is-off': busy || disabled, 'is-busy': busy }">
           <div ref="holder" class="gbtn-holder" :aria-hidden="busy" />
-          <div v-if="state === 'loading'" class="gbtn-skeleton" aria-hidden="true" />
-          <div v-if="busy" class="gbtn-busy" role="status" aria-live="polite">
-            <Loader2 class="size-4.5 animate-spin" aria-hidden="true" /> {{ busyText }}
+          <div v-if="state === 'loading'" class="gbtn-skeleton" aria-hidden="true" data-google-loading>
+            <span class="gbtn-dots"><span v-for="n in 4" :key="n" /></span>
+          </div>
+          <div v-if="busy" class="gbtn-busy" role="status" aria-live="polite" data-google-busy>
+            <span class="gbtn-dots" aria-hidden="true"><span v-for="n in 4" :key="n" /></span>
+            <span class="sr-only">{{ busyLabel }}</span>
           </div>
         </div>
         <!-- Not set up yet: the same look, and it says so -->
@@ -178,17 +192,27 @@ onBeforeUnmount(() => {
 .gbtn-holder :deep(iframe) { max-width: none; }
 /* Same height as Google's button while its script loads, so nothing jumps */
 .gbtn-skeleton {
-  position: absolute; inset: 2px 0; margin: 0 auto; max-width: 400px; border-radius: 999px;
-  background: var(--color-slate-100); box-shadow: inset 0 0 0 1px var(--color-slate-200);
-  animation: gbtn-pulse 1.2s ease-in-out infinite;
+  position: absolute; inset: 2px 0; margin: 0 auto; max-width: 400px; display: flex; align-items: center; justify-content: center;
+  border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px #dadce0;
 }
-@keyframes gbtn-pulse { 50% { opacity: 0.55; } }
 /* Busy or disabled: the button can't be pressed again */
 .is-off .gbtn-holder { pointer-events: none; opacity: 0.35; }
+/* Signing in: only the dots, on a solid button (Google's own words must not show through) */
+.is-busy .gbtn-holder { visibility: hidden; }
 .gbtn-busy {
-  position: absolute; inset: 0; margin: 0 auto; max-width: 400px; display: flex; align-items: center; justify-content: center; gap: 0.5rem;
-  border-radius: 999px; font-size: 0.8125rem; font-weight: 500; color: var(--color-slate-700);
-  background: rgb(255 255 255 / 0.9); box-shadow: inset 0 0 0 1px var(--color-slate-200); cursor: wait;
+  position: absolute; inset: 2px 0; margin: 0 auto; max-width: 400px; display: flex; align-items: center; justify-content: center;
+  border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px #dadce0; cursor: wait;
+}
+/* Loading, without words: Google's four colours bouncing one after another */
+.gbtn-dots { display: inline-flex; align-items: center; gap: 6px; height: 14px; }
+.gbtn-dots > span { width: 7px; height: 7px; border-radius: 999px; animation: gbtn-dot 1s ease-in-out infinite; }
+.gbtn-dots > span:nth-child(1) { background: #4285f4; }
+.gbtn-dots > span:nth-child(2) { background: #ea4335; animation-delay: 0.12s; }
+.gbtn-dots > span:nth-child(3) { background: #fbbc05; animation-delay: 0.24s; }
+.gbtn-dots > span:nth-child(4) { background: #34a853; animation-delay: 0.36s; }
+@keyframes gbtn-dot {
+  0%, 60%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-5px); }
 }
 /* Google's outline style (light), medium size: 32 px tall pill, grey border, the G on the left */
 .gbtn-placeholder {
@@ -200,12 +224,15 @@ onBeforeUnmount(() => {
 }
 .gbtn-placeholder:hover { background: #f8fafd; border-color: #d2e3fc; }
 .gbtn-placeholder:disabled { opacity: 0.4; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .gbtn-skeleton { animation: none; } }
+/* Less movement wanted: the dots only fade in turn */
+@media (prefers-reduced-motion: reduce) { .gbtn-dots > span { animation-name: gbtn-dot-fade; animation-duration: 1.2s; } }
+@keyframes gbtn-dot-fade { 50% { opacity: 0.3; } }
 </style>
 
 <!-- Not scoped on purpose: :global(html.dark) inside a scoped block would hit the whole page -->
 <style>
-html.dark .gbtn-busy { background: rgb(15 23 42 / 0.92); }
+html.dark .gbtn-busy,
+html.dark .gbtn-skeleton { background: #131314; box-shadow: inset 0 0 0 1px #8e918f; }
 html.dark .gbtn-placeholder { background: #131314; border-color: #8e918f; color: #e3e3e3; }
 html.dark .gbtn-placeholder:hover { background: #1f1f20; }
 </style>

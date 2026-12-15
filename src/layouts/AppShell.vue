@@ -366,9 +366,7 @@ const logout = useSignOut()
               class="absolute -top-0.5 -right-0.5 flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1 py-0.5 text-[11px] leading-none font-semibold text-white ring-2 ring-white"
             >{{ bell.count > 9 ? '9+' : bell.count }}</span>
           </RouterLink>
-          <RouterLink v-else-if="settingsPath" :to="settingsPath" class="btn-ghost size-11 rounded-full p-0" aria-label="Settings">
-            <Settings class="size-5" />
-          </RouterLink>
+          <!-- A tenant not connected yet: no bell and no settings (Sign out is under the code, ConnectLandlord.vue) -->
 
         </div>
       </div>

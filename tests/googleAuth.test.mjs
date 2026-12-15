@@ -59,6 +59,7 @@ function fakeDb({ profiles = [], identities = [], passwords = [] } = {}) {
     let head = false
     let single = false
     let limit = null
+    let orderBy = null
     const filters = []
     const run = () => {
       const rows = (tables[name] ??= [])
@@ -89,6 +90,7 @@ function fakeDb({ profiles = [], identities = [], passwords = [] } = {}) {
       }
       let found = rows.filter(match)
       if (head) return { count: found.length, error: null }
+      if (orderBy) found = [...found].sort((a, b) => String(a[orderBy]).localeCompare(String(b[orderBy])))
       if (limit) found = found.slice(0, limit)
       return single ? { data: found[0] ?? null, error: null } : { data: found, error: null }
     }
@@ -109,6 +111,7 @@ function fakeDb({ profiles = [], identities = [], passwords = [] } = {}) {
       lt: (c, v) => (filters.push((r) => r[c] < v), b),
       gte: (c, v) => (filters.push((r) => r[c] >= v), b),
       limit: (x) => ((limit = x), b),
+      order: (c) => ((orderBy = c), b),
       maybeSingle: () => ((single = true), b),
       then: (resolve, reject) => {
         try {
@@ -364,6 +367,100 @@ test('google: too many tries from one connection are slowed down', async () => {
   await assert.rejects(call(db, 'sign-in', { body: { credential: 'bad' } }), { status: 429 })
   // Another connection is not affected
   await assert.rejects(call(db, 'sign-in', { ip: '198.51.100.9', body: { credential: 'bad' } }), { status: 400 })
+})
+
+// ── A room's sign-in page (RoomSignInView): only the tenant who lives there ──
+const ROOM = '48213907'
+const AMINA_GOOGLE = { user_id: 'amina', google_sub: '1098765432101234567', google_email: 'amina.nakato@gmail.com' }
+const BRIAN_SUB = '2223334445556667778'
+// Amina lives in the room with code ROOM; Brian is another tenant; John is the landlord
+function roomDb({ identities = [], amina = {}, landlord = {}, livesThere = 'amina' } = {}) {
+  const db = fakeDb({
+    profiles: [
+      { id: 'john', email: 'john@gmail.com', role: 'landlord', ...landlord },
+      { id: 'amina', email: 'amina.nakato@gmail.com', ...amina },
+      { id: 'brian', email: 'brian@gmail.com' },
+    ],
+    identities,
+  })
+  db.tables.properties = [{ id: 'p1', landlord_id: 'john', name: 'Room 3', room_code: ROOM, rental_id: null, location: '', type: 'Room', rent: 300000 }]
+  db.tables.tenants = [{ property_id: 'p1', user_id: livesThere, created_at: '2026-01-01T00:00:00Z' }]
+  return db
+}
+const room = (db, over = {}, req = {}) => call(db, 'room', { body: { code: ROOM, credential: sign(claims(over)) }, ...req })
+const roomIpFails = (db) => db.tables.login_failures.filter((r) => r.key.startsWith('room-ip:')).reduce((n, r) => n + r.fails, 0)
+
+test('google room: the tenant who lives there, with their linked Google account, is signed in', async () => {
+  const db = roomDb({ identities: [AMINA_GOOGLE] })
+  const res = await room(db)
+  assert.equal(res.status, 'signed_in')
+  assert.equal(res.tokenHash, 'magiclink:amina.nakato@gmail.com')
+  assert.equal(db.created.length, 0) // never a new account from here
+  assert.ok(db.tables.google_identities[0].last_login_at)
+  // Google's email changed since: still found by Google's id
+  assert.equal((await room(db, { email: 'amina.new@gmail.com' })).status, 'signed_in')
+})
+
+test('google room: the tenant\'s own email but Google not linked yet → their password first, then it is linked', async () => {
+  const db = roomDb()
+  const res = await room(db)
+  assert.equal(res.status, 'link_required')
+  assert.equal(res.email, 'amina.nakato@gmail.com')
+  assert.equal(res.tokenHash, undefined) // no session without the password
+  assert.equal(db.tables.google_identities.length, 0)
+  // After the password sign-in on the same page, the ticket links Google to her account
+  assert.equal((await call(db, 'link', { body: { ticket: res.ticket }, authorization: db.signInAs('amina') })).ok, true)
+  assert.equal(db.tables.google_identities[0].user_id, 'amina')
+  assert.equal((await room(db)).status, 'signed_in') // next time Google alone is enough
+})
+
+test('google room: any other Google account is refused and nobody is signed in', async () => {
+  const notHer = /not the account of this room's tenant/
+  // Brian's own Google account, linked to his Renta account
+  const linkedElsewhere = roomDb({ identities: [AMINA_GOOGLE, { user_id: 'brian', google_sub: BRIAN_SUB, google_email: 'brian@gmail.com' }] })
+  await assert.rejects(room(linkedElsewhere, { sub: BRIAN_SUB, email: 'brian@gmail.com' }), (e) => e.status === 403 && notHer.test(e.message))
+  // A Google account nobody has linked, with another email
+  const stranger = roomDb()
+  await assert.rejects(room(stranger, { sub: '999', email: 'someone@gmail.com' }), (e) => e.status === 403 && notHer.test(e.message))
+  // A Google account linked to nobody that says it is Amina's address only if Google verified it (checked in checkPayload)
+  await assert.rejects(room(stranger, { sub: '998', email: 'amina.nakato@gmail.com', email_verified: false }), { status: 403 })
+  for (const db of [linkedElsewhere, stranger]) {
+    assert.equal(db.created.length, 0)
+    assert.equal(db.tables.google_identities.length, db === linkedElsewhere ? 2 : 0) // nothing linked
+  }
+  // The refusal never names the tenant
+  await assert.rejects(room(roomDb(), { sub: '997', email: 'x@gmail.com' }), (e) => !/amina/i.test(e.message))
+})
+
+test('google room: strangers\' Google tries never lock the tenant out', async () => {
+  const db = roomDb({ identities: [AMINA_GOOGLE] })
+  for (let i = 0; i < 8; i++) await assert.rejects(room(db, { sub: `90${i}`, email: `someone${i}@gmail.com` }), { status: 403 })
+  assert.equal((await room(db)).status, 'signed_in')
+})
+
+test('google room: a wrong code counts against the connection; a room nobody with an account lives in → changed', async () => {
+  const db = roomDb({ identities: [AMINA_GOOGLE] })
+  assert.deepEqual(await call(db, 'room', { body: { code: '11112222', credential: sign(claims()) } }), { status: 'changed' })
+  assert.deepEqual(await call(db, 'room', { body: { code: 'abc', credential: sign(claims()) } }), { status: 'changed' })
+  assert.equal(roomIpFails(db), 2)
+  assert.deepEqual(await room(roomDb({ identities: [AMINA_GOOGLE], livesThere: null })), { status: 'changed' }) // reserved, no account
+  assert.deepEqual(await room(roomDb({ identities: [AMINA_GOOGLE], landlord: { active: false } })), { status: 'changed' })
+})
+
+test('google room: a suspended tenant, an account not set up yet, or one linked to another Google account', async () => {
+  await assert.rejects(room(roomDb({ identities: [AMINA_GOOGLE], amina: { active: false } })), { status: 403, message: /suspended/ })
+  await assert.rejects(room(roomDb({ amina: { must_change_password: true } })), { status: 409, message: /not set up yet/ })
+  const otherGoogle = roomDb({ identities: [{ ...AMINA_GOOGLE, google_sub: '5555' }] })
+  await assert.rejects(room(otherGoogle), { status: 409, message: /different Google account/ })
+})
+
+test('google room: only this website may ask, each Google token works once, and a missing token is refused', async () => {
+  const db = roomDb({ identities: [AMINA_GOOGLE] })
+  await assert.rejects(room(db, {}, { origin: 'https://evil.example.com' }), { status: 403 })
+  const credential = sign(claims())
+  assert.equal((await call(db, 'room', { body: { code: ROOM, credential } })).status, 'signed_in')
+  await assert.rejects(call(db, 'room', { body: { code: ROOM, credential } }), { status: 401 })
+  await assert.rejects(call(db, 'room', { body: { code: ROOM } }), { status: 400 })
 })
 
 test('google: not set up (no client ID) gives a friendly answer, not a crash', async () => {
