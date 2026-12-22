@@ -190,11 +190,13 @@ const MOMO = [
   { icon: Send, title: 'Submit it to your landlord', text: 'Come back to Renta UG and submit the payment. It waits for your landlord to check it.' },
   { icon: CircleCheck, title: 'Your landlord approves it', text: 'They check their MTN or Airtel messages and approve it. You get a notification, your rental time grows and your receipt is ready.' },
 ]
-// Dates for the sample confirmation, written like the real one ("7 Dec 2026"); a paid month is 30 days
+// Dates for the sample confirmation, written like the real one ("7 Dec 2026"); a paid month runs to the same date of
+// the next month (kept within that month: 31 Jan → 28 Feb)
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const shortDate = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+const oneMonthOn = (d) => new Date(d.getFullYear(), d.getMonth() + 1, Math.min(d.getDate(), new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate()))
 const momoToday = shortDate(new Date())
-const momoRunsTo = shortDate(new Date(Date.now() + 30 * 864e5))
+const momoRunsTo = shortDate(oneMonthOn(new Date()))
 const momoStep = ref(0)
 let momoTimer = null
 let momoOn = false // the walkthrough is on screen

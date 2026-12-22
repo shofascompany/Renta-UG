@@ -190,7 +190,7 @@ export function useRentAnalytics() {
         const daysLeft = rentDaysLeft(t)
         const total = t.leaseStart && t.leaseEnd ? Math.max(1, daysUntil(t.leaseEnd) - daysUntil(t.leaseStart)) : null
         const used = total && daysLeft !== null ? Math.min(100, Math.max(0, Math.round(((total - daysLeft) / total) * 100))) : null
-        return { ...t, daysLeft, used, left: timeLeft(daysLeft) }
+        return { ...t, daysLeft, used, left: timeLeft(daysLeft, t.leaseEnd) }
       })
       .sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity)),
   )

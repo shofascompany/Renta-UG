@@ -3,14 +3,16 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Crop, ImagePlus, Info, Loader2, Upload, X } from '@lucide/vue'
 import CameraCapture from '@/components/CameraCapture.vue'
 import PhotoEditor from '@/components/PhotoEditor.vue'
+import AgreementLibrary from '@/components/AgreementLibrary.vue'
 import { useRentalStore } from '@/stores/rental'
 import { askConfirm } from '@/composables/useConfirm'
 import { holdPage } from '@/lib/pageScroll'
-import { MAX_PAGES, MAX_FILE_MB, agreementFileName, mb } from '@/lib/agreement'
+import { MAX_PAGES, MAX_FILE_MB, agreementFileName, agreementsInUse, isPdfFile, mb } from '@/lib/agreement'
 import { photosToPdf } from '@/lib/agreementPdf'
+import { pdfPageImages } from '@/lib/pdfImages'
 import { makePage as cutPage, NotADocument } from '@/lib/docPhoto'
 
-// Landlord: upload (or change) a tenant's tenancy agreement, as one PDF.
+// Landlord: upload (or change) a tenancy agreement, as one PDF: a tenant's own, or a whole property's.
 //   Opening it opens the camera straight away (the phone's photos are in the camera too). Once there is a page, the
 //   pages show on a page of their own, over the whole screen (under the camera while it is open). Nothing taken or
 //   chosen (the camera closed, the photos not chosen after all): it closes again; photos from the phone that were
@@ -30,12 +32,18 @@ import { makePage as cutPage, NotADocument } from '@/lib/docPhoto'
 //   Upload → the pages are put together in one PDF, in that order, and it is uploaded: the agreement is always one
 //   PDF, never photos. A PDF too big to upload is made again with smaller pages. The button says, word by word,
 //   what it is doing.
+// The library icon in the camera (top right) opens the agreements already in use (AgreementLibrary): the one chosen
+//   gives its pages here, each drawn as a picture, to edit, put in order, add to and upload like photos taken.
 // The new agreement replaces the one there was, only once it is saved (stores/rental.js).
+// Whose it is: one tenant's own (tenantId), a house's (propertyId) or a rental business's (rentalId: every room in it).
 const open = defineModel({ type: Boolean, default: false })
 const props = defineProps({
-  tenantId: { type: String, required: true },
-  tenantName: { type: String, default: '' },
+  tenantId: { type: String, default: null },
+  propertyId: { type: String, default: null },
+  rentalId: { type: String, default: null },
+  name: { type: String, default: '' }, // the tenant's or the place's name, on the PDF and its file name
   replacing: Boolean, // there is an agreement already: this one takes its place
+  title: { type: String, default: '' }, // the page's heading, when it says more than Upload / Change
 })
 const emit = defineEmits(['done'])
 const rental = useRentalStore()
@@ -49,7 +57,8 @@ const room = computed(() => MAX_PAGES - pages.value.length - pending.value)
 const total = computed(() => pages.value.length + pending.value) // what shows, one at a time: the pages, then the photos being read
 const pageShown = computed(() => open.value && total.value > 0)
 const picking = ref(false) // the phone's photos (or its camera app) are open: waiting for what is chosen
-const heading = computed(() => (props.replacing ? 'Change tenancy agreement' : 'Upload tenancy agreement'))
+const libraryOpen = ref(false) // the agreements already in use are open (the library icon in the camera)
+const heading = computed(() => props.title || (props.replacing ? 'Change tenancy agreement' : 'Upload tenancy agreement'))
 const calm = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 let seq = 0
 
@@ -81,6 +90,7 @@ watch(open, (v) => {
     notice.value = ''
   } else {
     cameraOpen.value = false
+    libraryOpen.value = false
     viewId.value = null
     editorOpen.value = false
     editing.value = null
@@ -92,7 +102,7 @@ watch(open, (v) => {
 // Nothing to show (no pages, the camera closed, no photos being chosen): it closes. again: photos chosen from the
 // phone were all refused: the camera opens again, saying why.
 function settle({ again = false } = {}) {
-  if (!open.value || busy.value || total.value > 0 || cameraOpen.value || picking.value) return
+  if (!open.value || busy.value || total.value > 0 || cameraOpen.value || picking.value || libraryOpen.value) return
   if (again && error.value) {
     cameraNotice.value = error.value
     error.value = ''
@@ -283,6 +293,112 @@ const fromCameraFallback = () => pickWith(galleryMany.value)
 const fromCameraApp = () => pickWith(cameraApp.value)
 const cameraHint = `Take each page in turn, up to ${MAX_PAGES}, then tap Done.`
 const cameraThumbs = computed(() => pages.value.map((p) => p.thumb || p.url))
+
+// ── The library (its icon in the camera, top right): the agreements already in use, to start from one of them ──
+// Its pages take the place of the pages here (after asking, when there are some), each drawn as a picture
+// (lib/pdfImages.js; an older agreement of photos: the photos as they are). They show at once, each one as soon as it
+// is ready, and are then like photos taken: edited, put in order, added to, uploaded as a new agreement.
+const libraryItems = computed(() =>
+  agreementsInUse({
+    tenantAgreements: rental.tenant_agreements,
+    placeAgreements: rental.property_agreements,
+    tenants: rental.tenants,
+    properties: rental.properties,
+    rentals: rental.rentals,
+    exclude: { tenantId: props.tenantId, propertyId: props.propertyId, rentalId: props.rentalId },
+  }),
+)
+let chose = false // the library closed because one was chosen (not Back)
+function openLibrary() {
+  if (busy.value) return
+  libraryOpen.value = true
+}
+// Back from the library: to the pages, or (none yet) to the camera it was opened from
+watch(libraryOpen, (v) => {
+  if (v) return
+  if (chose) {
+    chose = false
+    return
+  }
+  if (open.value && !busy.value && total.value === 0) cameraOpen.value = true
+})
+const OPEN_FAILED = 'That agreement could not be opened. Check your internet and try again.'
+async function useAgreement(item) {
+  if (busy.value || !open.value || !item?.ag?.files?.length) return
+  const had = pages.value.length + pending.value
+  if (had) {
+    const yes = await askConfirm({
+      title: 'Use this agreement?',
+      text: `Its pages take the place of the ${had} page${had === 1 ? '' : 's'} you added.`,
+      confirm: 'Use it',
+      cancel: 'Keep mine',
+    })
+    if (!yes || busy.value || !open.value) return
+  }
+  chose = libraryOpen.value
+  libraryOpen.value = false
+  session++ // photos still being read are not added
+  const mine = session
+  endGesture()
+  clearPages()
+  viewId.value = null
+  error.value = ''
+  notice.value = ''
+  cameraNotice.value = ''
+  at.value = 0
+  const files = item.ag.files
+  pending.value = Math.min(MAX_PAGES, files.length) // one waiting card per file, until its pages are known
+  cameraOpen.value = false
+  const add = async (file) => {
+    const page = await cutPage(file, { check: false }) // the whole picture is the page
+    if (mine !== session) return forget(page)
+    pages.value.push({ id: ++seq, camera: true, ...page }) // like a photo taken here: never refused for lack of writing
+    pending.value = Math.max(0, pending.value - 1)
+  }
+  let all = 0 // pages the agreement has
+  try {
+    for (const a of files) {
+      if (mine !== session) return
+      const room = MAX_PAGES - pages.value.length - (pending.value - 1) // this file's waiting card is its own
+      if (room <= 0) {
+        all += 1 // no room left for it: its waiting card goes
+        pending.value = Math.max(0, pending.value - 1)
+        continue
+      }
+      const url = await rental.fileUrl('agreements', a.filePath)
+      if (!url) throw new Error(OPEN_FAILED)
+      if (mine !== session) return
+      if (isPdfFile(a)) {
+        await pdfPageImages(url, {
+          maxPages: room,
+          onCount: (n, count) => {
+            all += count
+            if (mine === session) pending.value = Math.max(0, pending.value - 1 + n)
+          },
+          onPage: add,
+          stopped: () => mine !== session,
+        })
+      } else {
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(OPEN_FAILED)
+        const blob = await res.blob()
+        if (mine !== session) return
+        all += 1
+        await add(new File([blob], a.fileName || 'page.jpg', { type: blob.type || 'image/jpeg', lastModified: Date.now() }))
+      }
+    }
+    if (mine === session && all > pages.value.length && pages.value.length) {
+      notice.value = `An agreement can have ${MAX_PAGES} pages: the first ${pages.value.length} of its ${all} pages were added.`
+    }
+  } catch {
+    if (mine === session) error.value = OPEN_FAILED
+  } finally {
+    if (mine === session) {
+      pending.value = 0
+      settle({ again: true }) // nothing could be read: back to the camera, saying why
+    }
+  }
+}
 
 // ── One page on its own, full screen (tap it): only that page and a back button. The page fills the screen from top
 // to bottom; wider than the screen, it is swiped (or the arrow keys moved) sideways, starting from its middle. ──
@@ -584,16 +700,22 @@ async function upload() {
   busy.value = true
   const n = pages.value.length
   const photos = pages.value.map((p) => p.file)
-  const title = `Tenancy agreement${props.tenantName ? ` · ${props.tenantName}` : ''}`
+  const title = `Tenancy agreement${props.name ? ` · ${props.name}` : ''}`
   try {
     say('Putting the pages together')
     let blob = await photosToPdf(photos, { title, onPage: (i) => say(`Adding page ${i + 1} of ${n}`) })
     // Too big to upload: made again, each page a smaller picture (the writing stays sharp)
     if (blob.size > LIMIT) blob = await photosToPdf(photos, { title, smaller: true, onPage: (i) => say(`Making page ${i + 1} of ${n} smaller`) })
     if (blob.size > LIMIT) throw new Error(`The PDF is ${mb(blob.size)}, more than the ${MAX_FILE_MB} MB that can be uploaded. Use fewer pages.`)
-    const file = new File([blob], agreementFileName({ tenantName: props.tenantName, pages: n, ext: 'pdf', day: new Date() }), { type: 'application/pdf' })
+    const file = new File([blob], agreementFileName({ tenantName: props.name, pages: n, ext: 'pdf', day: new Date() }), { type: 'application/pdf' })
     say('Uploading the PDF')
-    await rental.uploadAgreementFiles({ tenantId: props.tenantId, files: [file], onProgress: (done, all) => done >= all && say('Saving it') })
+    await rental.uploadAgreementFiles({
+      tenantId: props.tenantId,
+      propertyId: props.propertyId,
+      rentalId: props.rentalId,
+      files: [file],
+      onProgress: (done, all) => done >= all && say('Saving it'),
+    })
     quiet()
     busyText.value = DONE_TEXT
     await new Promise((r) => setTimeout(r, calm() ? 200 : 700)) // a moment to see it went through
@@ -631,7 +753,7 @@ function hold() {
 }
 // The pages show and the camera is not over them (it closed, or they came from the phone): they take the focus
 watch(
-  () => pageShown.value && !cameraOpen.value,
+  () => pageShown.value && !cameraOpen.value && !libraryOpen.value,
   (v) => v && nextTick(() => pageEl.value?.focus({ preventScroll: true })),
 )
 function release() {
@@ -797,10 +919,14 @@ onBeforeUnmount(() => {
       title="Pages of the agreement"
       :hint="cameraHint"
       :notice="cameraNotice"
+      :library="libraryItems.length > 0"
+      library-label="Agreements already uploaded"
       @photo="onCameraPhoto"
       @camera-app="fromCameraApp"
       @gallery="fromCameraFallback"
+      @library="openLibrary"
     />
+    <AgreementLibrary v-model="libraryOpen" :items="libraryItems" @use="useAgreement" />
     <PhotoEditor v-model="editorOpen" :file="editing?.original ?? null" :edit="editing?.edit ?? null" :check="!editing?.camera" :title="editTitle" done-text="Save page" @done="onEdited" />
   </div>
 </template>

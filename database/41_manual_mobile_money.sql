@@ -37,10 +37,12 @@ create table if not exists public.landlord_pay_accounts (
 );
 alter table public.landlord_pay_accounts enable row level security;
 
--- Only MTN and Airtel (Lycamobile was removed; drops any Lyca number saved by an earlier version)
-delete from public.landlord_pay_accounts where network not in ('mtn', 'airtel');
+-- Only MTN and Airtel (Lycamobile was removed; drops any Lyca number saved by an earlier version). Bank accounts
+-- (68, 69, 83) are kept: this file runs again with every update_existing.sql, after landlords have added them.
+delete from public.landlord_pay_accounts where network not in ('mtn', 'airtel', 'bank', 'bank2', 'bank3', 'bank4');
 alter table public.landlord_pay_accounts drop constraint if exists landlord_pay_accounts_network_check;
-alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check check (network in ('mtn', 'airtel'));
+alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check
+  check (network in ('mtn', 'airtel', 'bank', 'bank2', 'bank3', 'bank4'));
 
 drop policy if exists "pay accounts landlord" on public.landlord_pay_accounts;
 drop policy if exists "pay accounts tenant read" on public.landlord_pay_accounts;

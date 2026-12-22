@@ -10,7 +10,7 @@ import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { askConfirm } from '@/composables/useConfirm'
 import { paymentOf, cashRecordOf } from '@/utils/paymentGroups'
 import { formatUGX, formatDate, formatPeriod, dayOf } from '@/utils/format'
-import { addDays, daysBetween, durationText, isoDay, RENT_MONTH_DAYS } from '@/utils/rentCycle'
+import { addDays, daysBetween, durationText, isoDay, partsText } from '@/utils/rentCycle'
 import { scrollPageTo } from '@/lib/pageScroll'
 import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -69,6 +69,10 @@ const payments = computed(() => {
       const debt = from && payDay && from < payDay ? Math.min(days, daysBetween(from, payDay)) : 0
       return {
         ...p, months, from, start, to, days, debt, added: days - debt,
+        // The rent months it gave time to: a month given all its days reads "1 month" (partsText)
+        parts: ws.map((w) => ({ days: w.days, len: w.len })),
+        // The day the added time starts (after the debt days): months are counted as calendar months from it
+        addedFrom: from && debt ? isoDay(addDays(new Date(`${from}T12:00:00`), debt)) : from,
         cash: cashRecordOf(p, rental.cash_payments),
         here: months.find((m) => m.here)?.amount ?? 0,
         focus: p.receipts.some((r) => r.id === route.query.receipt),
@@ -104,7 +108,7 @@ function afterReverse(p) {
 }
 async function reverse(p) {
   const after = afterReverse(p)
-  const time = !after ? '' : after.end ? ` ${firstName.value}'s rental time goes back ${durationText(after.back)}, to ${formatDate(after.end)}.` : ` ${firstName.value} will have no paid rental time.`
+  const time = !after ? '' : after.end ? ` ${firstName.value}'s rental time goes back ${partsText(p.parts)}, to ${formatDate(after.end)}.` : ` ${firstName.value} will have no paid rental time.`
   let result = null
   const ok = await askConfirm({
     title: 'Reverse this payment?',
@@ -214,7 +218,7 @@ onMounted(async () => {
                   {{ formatPeriod(m.period) }}
                   <span v-if="m.here && p.months.length > 1" class="pd-badge">This month</span>
                 </p>
-                <p v-if="m.window" class="mt-0.5 text-xs text-slate-500 tabular-nums">{{ range(m.window) }} · {{ durationText(m.window.days) }}</p>
+                <p v-if="m.window" class="mt-0.5 text-xs text-slate-500 tabular-nums">{{ range(m.window) }} · {{ partsText([m.window]) }}</p>
               </div>
               <p class="shrink-0 text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(m.amount) }}</p>
             </li>
@@ -227,8 +231,8 @@ onMounted(async () => {
               <div class="border-l border-slate-100 px-4 py-3 sm:px-5"><dt class="text-xs text-slate-500">Final date</dt><dd class="mt-0.5 font-semibold text-slate-900">{{ formatDate(p.to) }}</dd></div>
             </dl>
             <p class="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500 sm:px-5">
-              <template v-if="p.debt">{{ daysWord(p.debt) }} of debt paid first, then {{ durationText(p.added) }} added: {{ durationText(p.days) }} in all.</template>
-              <template v-else>{{ durationText(p.days) }} of rental time.</template>
+              <template v-if="p.debt">{{ daysWord(p.debt) }} of debt paid first, then {{ durationText(p.added, p.addedFrom) }} added: {{ partsText(p.parts) }} in all.</template>
+              <template v-else>{{ partsText(p.parts) }} of rental time.</template>
             </p>
           </template>
           <p v-else-if="!tenant?.propertyId" class="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500 sm:px-5">{{ firstName }} has moved out: the dates of this rental time are no longer counted.</p>
@@ -275,7 +279,7 @@ onMounted(async () => {
           <div v-if="plan && plan.rows.length" class="border-t border-slate-100 px-4 py-4 sm:px-5">
             <div class="flex items-baseline justify-between gap-3 text-xs">
               <p class="font-semibold tracking-[0.12em] text-slate-400 uppercase">{{ plan.rows.length > 1 ? `Paid in ${plan.rows.length} payments` : 'Rental time of this month' }}</p>
-              <p class="font-semibold text-brand-700">{{ plan.days }} of {{ RENT_MONTH_DAYS }} days</p>
+              <p class="font-semibold text-brand-700">{{ plan.days }} of {{ plan.len }} days</p>
             </div>
             <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
               <span class="block h-full rounded-full bg-gradient-to-r from-teal-400 to-teal-700" :style="{ width: `${Math.min(100, Math.round((plan.paid / plan.rent) * 100))}%` }" />

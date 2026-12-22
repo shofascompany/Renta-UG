@@ -51,6 +51,14 @@ function agreementUploadError(err, file) {
 }
 // A file name safe for storage paths: letters, digits, dot, dash
 const safeName = (name) => String(name).toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/-+/g, '-').slice(-60) || 'file'
+// Whose agreement is uploaded: one tenant's, a house's or a rental's (database/65, 81). Its table, its folder in the
+// landlord's part of the "agreements" bucket, and the column that says whose it is.
+function agreementTarget({ tenantId, propertyId, rentalId }) {
+  if (tenantId) return { table: 'tenant_agreements', column: 'tenant_id', id: tenantId, folder: tenantId }
+  if (rentalId) return { table: 'property_agreements', column: 'rental_id', id: rentalId, folder: `rental-${rentalId}` }
+  if (propertyId) return { table: 'property_agreements', column: 'property_id', id: propertyId, folder: `property-${propertyId}` }
+  throw new Error('Choose whose agreement this is.')
+}
 
 const map = {
   properties: (r) => ({
@@ -89,6 +97,7 @@ const map = {
     leaseStart: r.lease_start,
     leaseEnd: r.lease_end,
     leaseClock: r.rent_clock ?? null, // the time of day it ends: for counting only, never shown
+    rentAnchor: r.rent_anchor ?? null, // the date the rent months run on from, when not leaseStart (database/82)
     connectCode: r.connect_code ?? null,
     connectCodeExpiresAt: r.connect_code_expires_at ?? null,
     lastPropertyId: r.last_property_id ?? null,
@@ -99,11 +108,11 @@ const map = {
     usesApp: Boolean(r.user_id) && r.managed_by_landlord !== true,
     createdAt: r.created_at,
   }),
-  // Numbers a landlord receives mobile money on (one per network), and up to two bank accounts
+  // Numbers a landlord receives mobile money on (one per network), and up to four bank accounts
   landlord_pay_accounts: (r) => ({
     id: r.id,
     landlordId: r.landlord_id,
-    network: r.network, // mtn | airtel | bank | bank2 (database/68, 69: for a bank, phone = the account number)
+    network: r.network, // mtn | airtel | bank | bank2 | bank3 | bank4 (database/68, 69, 83: for a bank, phone = the account number)
     phone: r.phone,
     accountName: r.account_name,
     bankName: r.bank_name ?? null,
@@ -154,11 +163,22 @@ const map = {
     resolvedAt: r.resolved_at ?? null,
     createdAt: r.created_at,
   }),
-  // Signed tenancy agreements (file in the private "agreements" bucket)
+  // Tenancy agreements of one tenant (file in the private "agreements" bucket)
   tenant_agreements: (r) => ({
     id: r.id,
     landlordId: r.landlord_id,
     tenantId: r.tenant_id,
+    filePath: r.file_path,
+    fileName: r.file_name,
+    createdAt: r.created_at,
+  }),
+  // The tenancy agreement of a whole property (database/81): a house (propertyId) or a rental business, every room in
+  // it (rentalId). Every tenant living there sees it, unless they have their own.
+  property_agreements: (r) => ({
+    id: r.id,
+    landlordId: r.landlord_id,
+    propertyId: r.property_id ?? null,
+    rentalId: r.rental_id ?? null,
     filePath: r.file_path,
     fileName: r.file_name,
     createdAt: r.created_at,
@@ -174,6 +194,9 @@ const map = {
     balance: r.status === 'paid' ? 0 : Number(r.amount) - Number(r.amount_paid ?? 0), // still owed
     // Rental time this month has given (database/52): part payments give days, a full month a month
     creditedDays: Number(r.credited_days ?? 0),
+    // How many days this rent month is (database/82: a calendar month, 28 to 31), fixed once it gives time. null: not
+    // yet, or a month counted before calendar months (30 days)
+    monthDays: r.month_days == null ? null : Number(r.month_days),
     monthCredited:
       r.month_credited ?? (r.status === 'paid' || (Number(r.amount) > 0 && Number(r.amount_paid ?? 0) * 10 >= Number(r.amount) * 6)),
     dueDate: r.due_date,
@@ -284,9 +307,10 @@ const map = {
 }
 
 const TABLES = Object.keys(map)
-const BANK_SLOTS = ['bank', 'bank2'] // a landlord's first and second bank account (database/69)
+// A landlord's bank accounts, first to fourth (database/69, 83), always filled in this order
+export const BANK_SLOTS = ['bank', 'bank2', 'bank3', 'bank4']
 const NEWEST = { notifications: 5000, staff_notifications: 2000 } // messages: the newest are enough. Everything else: every row
-const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers', payment_issues: 'payment problems', tenant_agreements: 'tenancy agreements', utilities: 'utilities', utility_payments: 'utility payments' }
+const TABLE_NAMES = { payment_receipts: 'payments received', staff_notifications: 'the inbox', cash_payments: 'payments to confirm', rentals: 'rental businesses', move_out_requests: 'requests to leave', landlord_pay_accounts: 'mobile money numbers and bank accounts', payment_issues: 'payment problems', tenant_agreements: 'tenancy agreements', property_agreements: 'property tenancy agreements', utilities: 'utilities', utility_payments: 'utility payments' }
 const byNewest = (field) => (a, b) => new Date(b[field]) - new Date(a[field])
 // created_at of the newest row, exactly as the database wrote it (it keeps microseconds; a Date would drop them)
 const newestAt = (rows) => rows.reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '')
@@ -351,6 +375,7 @@ export const useRentalStore = defineStore('rental', {
     move_out_requests: [],
     payment_issues: [],
     tenant_agreements: [],
+    property_agreements: [],
     utilities: [],
     utility_payments: [],
     landlords: [], // main admin only
@@ -565,6 +590,25 @@ export const useRentalStore = defineStore('rental', {
         return last ? isoDay(last) : null
       }
     },
+    // ── Tenancy agreements of whole properties (database/81) ──
+    // The rows of a place's own agreement: { propertyId } a house, { rentalId } a rental business (every room)
+    placeAgreementRows: (s) => (place) =>
+      place?.rentalId
+        ? s.property_agreements.filter((a) => a.rentalId === place.rentalId)
+        : place?.propertyId
+          ? s.property_agreements.filter((a) => a.propertyId === place.propertyId)
+          : [],
+    // The place whose agreement a tenant living there sees: the rental of their room, or their house. null: not
+    // living anywhere now. { propertyId } | { rentalId }, with its name.
+    agreementPlaceOf() {
+      return (tenantId) => {
+        const t = this.tenantById(tenantId)
+        const p = t?.propertyId ? this.propertyById(t.propertyId) : null
+        if (!t?.propertyId) return null
+        if (p?.rentalId) return { rentalId: p.rentalId, name: this.rentalById(p.rentalId)?.name ?? 'the rental' }
+        return { propertyId: t.propertyId, name: p?.name ?? 'the house' }
+      }
+    },
     // Their current rent month: end, days left, debt days, days paid for (see utils/rentCycle.js)
     cycleFor() {
       return (tenantId) => rentCycle(this.tenantById(tenantId), this.lastPaidOn(tenantId), timeNow())
@@ -574,7 +618,7 @@ export const useRentalStore = defineStore('rental', {
       s.landlord_pay_accounts
         .filter((a) => !BANK_SLOTS.includes(a.network) && (!landlordId || a.landlordId === landlordId))
         .sort((a, b) => ['mtn', 'airtel'].indexOf(a.network) - ['mtn', 'airtel'].indexOf(b.network)),
-    // A landlord's bank accounts (tenant: their landlord's): none, one or two, the first first (database/69)
+    // A landlord's bank accounts (tenant: their landlord's): none to four, the first first (database/69, 83)
     bankAccountsOf: (s) => (landlordId) =>
       s.landlord_pay_accounts
         .filter((a) => BANK_SLOTS.includes(a.network) && (!landlordId || a.landlordId === landlordId))
@@ -621,7 +665,7 @@ export const useRentalStore = defineStore('rental', {
       if (!this.loaded && !auth.isSuperadmin && this.hydrate(auth.user?.id)) this.loaded = true
       try {
         // Newer, optional tables (receipts, inbox) must never stop the app from loading
-        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'utilities', 'utility_payments'])
+        const OPTIONAL = new Set(['payment_receipts', 'staff_notifications', 'cash_payments', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'property_agreements', 'utilities', 'utility_payments'])
         const missing = []
         const loadTable = (t) =>
           OPTIONAL.has(t)
@@ -848,7 +892,7 @@ export const useRentalStore = defineStore('rental', {
     subscribe() {
       if (channel) return
       channel = supabase.channel('renta-live')
-      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'utilities', 'utility_payments']) {
+      for (const table of ['notifications', 'payments', 'tenants', 'staff_notifications', 'cash_payments', 'properties', 'rentals', 'move_out_requests', 'landlord_pay_accounts', 'payment_issues', 'tenant_agreements', 'property_agreements', 'utilities', 'utility_payments']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => {
           this.queueReload(table)
           if (table === 'payments') this.queueReload('payment_receipts') // receipts change with payments
@@ -958,7 +1002,10 @@ export const useRentalStore = defineStore('rental', {
     },
 
     async deleteProperty(id) {
+      const files = this.property_agreements.filter((a) => a.propertyId === id).map((a) => a.filePath)
       must(await supabase.from('properties').delete().eq('id', id))
+      // Its agreement's rows went with it (database/81); its file goes too
+      if (files.length) await supabase.storage.from('agreements').remove(files).catch(() => {})
       await this.load()
     },
 
@@ -1038,7 +1085,11 @@ export const useRentalStore = defineStore('rental', {
       if (this.roomsOf(id).some((p) => this.tenantForProperty(p.id))) {
         throw new Error('Some rooms still have tenants. End those tenancies first.')
       }
+      const rooms = new Set(this.roomsOf(id).map((p) => p.id))
+      const files = this.property_agreements.filter((a) => a.rentalId === id || rooms.has(a.propertyId)).map((a) => a.filePath)
       must(await supabase.from('rentals').delete().eq('id', id))
+      // Its agreement's rows went with it (database/81); its file goes too
+      if (files.length) await supabase.storage.from('agreements').remove(files).catch(() => {})
       await this.load()
     },
 
@@ -1313,9 +1364,10 @@ export const useRentalStore = defineStore('rental', {
       return res
     },
 
-    // ── Payments to the landlord: cash or mobile money (confirmed by the landlord before they count) ──
-    // Tenant: tenantId null = their own, waits for the landlord. Landlord: any of their tenants, counts at once.
-    // method: 'cash' | 'mobile_money'; network: 'mtn' | 'airtel' (mobile money)
+    // ── Payments to the landlord: cash, mobile money or bank (confirmed by the landlord before they count) ──
+    // Tenant: tenantId null = their own, waits for the landlord. Landlord: any of their tenants (with the app or
+    // without a smartphone), counts at once. method: 'cash' | 'mobile_money' | 'bank'; network: 'mtn' | 'airtel'
+    // (mobile money)
     async submitPayment({ tenantId = null, amount, paidOn, note, method = 'cash', network = null }) {
       const { data, error } = await supabase.rpc('submit_payment', {
         p_tenant_id: tenantId,
@@ -1384,12 +1436,15 @@ export const useRentalStore = defineStore('rental', {
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600)
       return error ? null : data.signedUrl
     },
-    // The signed agreement of a tenant (database/65, 77, 80): one PDF, made in the app from photos of its pages
-    // (lib/agreement.js), uploaded as it is. It runs for the tenant's stay: no dates are typed. Only this landlord and
-    // this tenant can open it (database/65).
+    // A tenancy agreement (database/65, 77, 80, 81): one PDF, made in the app from photos of its pages
+    // (lib/agreement.js), uploaded as it is. It runs for the stay: no dates are typed. Whose it is:
+    //   tenantId    one tenant's own (only this landlord and this tenant can open it)
+    //   propertyId  a house's: every tenant living there sees it, unless they have their own
+    //   rentalId    a rental business's: every tenant in its rooms sees it, unless they have their own
     // It replaces the agreement there was: the new files are saved first, and only then are the old ones deleted, so
     // a failed upload (weak signal…) keeps the old agreement and leaves nothing half-done. onProgress(done, total).
-    async uploadAgreementFiles({ tenantId, files, onProgress }) {
+    async uploadAgreementFiles({ tenantId, propertyId, rentalId, files, onProgress }) {
+      const target = agreementTarget({ tenantId, propertyId, rentalId })
       if (!files?.length) throw new Error('Add the pages of the agreement first.')
       if (files.length > 1) throw new Error('The agreement is uploaded as one PDF.')
       checkFile(files[0], AGREEMENT_TYPES, AGREEMENT_MAX_MB, 'a PDF')
@@ -1399,22 +1454,22 @@ export const useRentalStore = defineStore('rental', {
       try {
         for (const [i, file] of files.entries()) {
           onProgress?.(i, files.length)
-          const path = `${auth.user.id}/${tenantId}/${batch}-p${String(i + 1).padStart(2, '0')}-${safeName(file.name)}`
+          const path = `${auth.user.id}/${target.folder}/${batch}-p${String(i + 1).padStart(2, '0')}-${safeName(file.name)}`
           const up = await supabase.storage.from('agreements').upload(path, file, { contentType: file.type, upsert: false })
           if (up.error) throw new Error(agreementUploadError(up.error, file))
           saved.push({ path, id: null })
           const { data, error } = await supabase
-            .from('tenant_agreements')
-            .insert({ tenant_id: tenantId, file_path: path, file_name: file.name.slice(0, 120) })
+            .from(target.table)
+            .insert({ [target.column]: target.id, file_path: path, file_name: file.name.slice(0, 120) })
             .select('id')
             .single()
-          if (error) throw new Error(/tenant_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+          if (error) throw new Error(/tenant_agreements|property_agreements|schema cache/.test(error.message) ? NEEDS_DB_UPDATE : error.message)
           saved.at(-1).id = data.id
         }
       } catch (e) {
         const ids = saved.map((s) => s.id).filter(Boolean)
         try {
-          if (ids.length) await supabase.from('tenant_agreements').delete().in('id', ids)
+          if (ids.length) await supabase.from(target.table).delete().in('id', ids)
           if (saved.length) await supabase.storage.from('agreements').remove(saved.map((s) => s.path))
         } catch {
           /* offline: the half-saved files are not shown (lib/agreement.js) and go with the next upload */
@@ -1422,19 +1477,19 @@ export const useRentalStore = defineStore('rental', {
         throw e instanceof Error && e.message ? e : new Error('The upload stopped. Check your internet and try again.')
       }
       onProgress?.(files.length, files.length)
-      // The old agreement goes: every other file of this tenant (also any left over from an earlier change)
+      // The old agreement goes: every other file of this tenant or place (also any left over from an earlier change)
       try {
         const newPaths = new Set(saved.map((s) => s.path))
-        const { data: rows } = await supabase.from('tenant_agreements').select('id, file_path').eq('tenant_id', tenantId)
+        const { data: rows } = await supabase.from(target.table).select('id, file_path').eq(target.column, target.id)
         const old = (rows ?? []).filter((r) => !newPaths.has(r.file_path))
         if (old.length) {
-          const { error } = await supabase.from('tenant_agreements').delete().in('id', old.map((r) => r.id))
+          const { error } = await supabase.from(target.table).delete().in('id', old.map((r) => r.id))
           if (!error) await supabase.storage.from('agreements').remove(old.map((r) => r.file_path))
         }
       } catch {
         /* the new agreement is saved and shown; what is left of the old one goes with the next change */
       }
-      await this.reload('tenant_agreements')
+      await this.reload(target.table)
     },
     // The whole agreement of a tenant (every page) is deleted
     async deleteTenantAgreement(tenantId) {
@@ -1443,6 +1498,14 @@ export const useRentalStore = defineStore('rental', {
       must(await supabase.from('tenant_agreements').delete().in('id', list.map((a) => a.id)))
       await supabase.storage.from('agreements').remove(list.map((a) => a.filePath)).catch(() => {})
       await this.reload('tenant_agreements')
+    },
+    // The agreement of a house ({ propertyId }) or a rental ({ rentalId }) is deleted. Tenants with their own keep it.
+    async deletePlaceAgreement(place) {
+      const list = this.placeAgreementRows(place)
+      if (!list.length) return
+      must(await supabase.from('property_agreements').delete().in('id', list.map((a) => a.id)))
+      await supabase.storage.from('agreements').remove(list.map((a) => a.filePath)).catch(() => {})
+      await this.reload('property_agreements')
     },
     async uploadPropertyPhoto(propertyId, file) {
       checkFile(file, PHOTO_TYPES, 5, 'a photo (JPG, PNG or WebP)')
@@ -1495,11 +1558,19 @@ export const useRentalStore = defineStore('rental', {
       const gone = this.landlord_pay_accounts.find((a) => a.id === id)
       must(await supabase.from('landlord_pay_accounts').delete().eq('id', id))
       this.landlord_pay_accounts = this.landlord_pay_accounts.filter((a) => a.id !== id)
-      // The first bank account removed: the second takes its place, so tenants can still pay by bank
-      const second = gone?.network === 'bank' && this.landlord_pay_accounts.find((a) => a.network === 'bank2' && a.landlordId === gone.landlordId)
-      if (second) {
-        must(await supabase.from('landlord_pay_accounts').update({ network: 'bank', updated_at: new Date().toISOString() }).eq('id', second.id))
-        await this.reload('landlord_pay_accounts')
+      // A bank account removed: the ones after it move up a place, so 'bank' is always the first (tenants can still pay
+      // by bank while any is left) and there are no gaps. Lowest first, so each place is free before one moves in.
+      if (!gone || !BANK_SLOTS.includes(gone.network)) return
+      const left = this.bankAccountsOf(gone.landlordId)
+      let moved = false
+      try {
+        for (const [i, a] of left.entries()) {
+          if (a.network === BANK_SLOTS[i]) continue
+          must(await supabase.from('landlord_pay_accounts').update({ network: BANK_SLOTS[i], updated_at: new Date().toISOString() }).eq('id', a.id))
+          moved = true
+        }
+      } finally {
+        if (moved) await this.reload('landlord_pay_accounts')
       }
     },
 

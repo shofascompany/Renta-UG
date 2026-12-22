@@ -431,8 +431,8 @@ async function submit() {
           <div v-if="banks.length > 1">
             <label class="label" for="up-bank">Bank you are paying to</label>
             <select id="up-bank" v-model="bankId" class="input h-12 text-base">
-              <option value="">{{ banks[0].bankName }}</option>
-              <option v-for="b in banks.slice(1)" :key="b.id" :value="b.id">{{ b.bankName }}</option>
+              <option value="">{{ banks[0].bankName }} · ending {{ banks[0].phone.slice(-4) }}</option>
+              <option v-for="b in banks.slice(1)" :key="b.id" :value="b.id">{{ b.bankName }} · ending {{ b.phone.slice(-4) }}</option>
             </select>
           </div>
           <div class="sheet p-4">

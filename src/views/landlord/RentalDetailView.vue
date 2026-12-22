@@ -13,6 +13,7 @@ import BaseModal from '@/components/BaseModal.vue'
 import TenantFormModal from '@/components/TenantFormModal.vue'
 import ConnectCodeModal from '@/components/ConnectCodeModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AgreementsPanel from '@/components/AgreementsPanel.vue'
 import { askConfirm } from '@/composables/useConfirm'
 
 // One rental business: its rooms as rows. Rename a room, change its rent, put a tenant in it.
@@ -211,6 +212,10 @@ function onSaved(t) {
         </ul>
         <EmptyState v-else kind="places" title="No rooms here" :text="rooms.length ? 'No room matches this filter.' : 'Add the rooms of this rental.'" />
       </div>
+
+      <!-- One tenancy agreement for the whole rental: every tenant in its rooms sees it, tenants added later too. A
+           tenant's own agreement, on their page, takes its place for them. -->
+      <AgreementsPanel :rental-id="biz.id" editable class="rise mt-6" style="--d: 120ms" />
 
       <p v-if="error && !editing && !settingsOpen && !adding" class="form-error mt-3" role="alert">{{ error }}</p>
       <button type="button" class="danger-link mt-4" @click="removeRental">

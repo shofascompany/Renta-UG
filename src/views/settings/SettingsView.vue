@@ -22,12 +22,13 @@ const pushLabel = computed(
   () => ({ on: 'On', off: 'Off', denied: 'Blocked', 'needs-install': 'Needs Home Screen', unsupported: 'Not available' })[push.value] ?? '',
 )
 
-// Tenants: their tenancy agreement, uploaded by the landlord (its own page). Nothing on the right once there
-// is one; "Not yet" until then.
+// Tenants: their tenancy agreement, uploaded by the landlord (its own page): their own, or the one of the property
+// they live in (database/81). Nothing on the right once there is one; "Not yet" until then.
 const { rental, tenant } = useTenant()
 const agreementValue = computed(() => {
   if (!rental.loaded || !tenant.value) return ''
-  return rental.tenant_agreements.some((a) => a.tenantId === tenant.value.id) ? '' : 'Not yet'
+  const own = rental.tenant_agreements.some((a) => a.tenantId === tenant.value.id)
+  return own || rental.placeAgreementRows(rental.agreementPlaceOf(tenant.value.id)).length ? '' : 'Not yet'
 })
 
 // The original options; only the look is new. Account details + Change password open from the profile card.

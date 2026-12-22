@@ -1,15 +1,20 @@
 <script setup>
-// The tenancy agreement of one tenant (database/65, 77, 80): one PDF, made in the app from photos of its pages
-// (agreements uploaded before may be photos, one per page: they show as they are).
-// It shows as a document card, the document and its title only: tap it to open it, inside the app (DocViewer),
-// never in the browser. Landlord (editable): in the open agreement, a ⋮ menu next to the zoom buttons has Change
-// (AgreementUpload: straight to the camera, photos of the pages put together in one PDF) and Delete; pressing and
-// holding the card (right-click on computers) gives View, Change and Delete too. With none yet, "Upload" by the
-// title (straight to the camera as well).
-// Only this landlord and this tenant can open it (private storage, database/65). A tenant without the app can open it
-// once they use the app.
-// inline: a page of its own (tenant: Settings → Tenancy agreement): shown even when there is none yet, without its
-// own title.
+// A tenancy agreement (database/65, 77, 80, 81): one PDF, made in the app from photos of its pages (agreements uploaded
+// before may be photos, one per page: they show as they are). Whose:
+//   tenantId    a tenant's agreement: their own when the landlord gave them one, otherwise the agreement of the property
+//               they live in (their house's, or their rental's: every room in it). Landlord: "Change for <name>" gives
+//               them their own, and deleting their own brings the property's back.
+//   rentalId / propertyId   the agreement of a whole rental business (every room) or a house, on its page: every tenant
+//               living there sees it, tenants added later too, unless they have their own.
+// It shows as a document card, the document and its title only: tap it to open it, inside the app (DocViewer), never in
+// the browser. Landlord (editable): in the open agreement, a download icon at the top, and a ⋮ menu next to the zoom
+// buttons with Change (AgreementUpload: straight to the camera, photos of the pages put together in one PDF; its library
+// icon starts from an agreement already in use) and Delete; pressing and holding the card
+// (right-click on computers) gives View, Change and Delete too. With none yet, "Upload" by the title.
+// Only the landlord and the tenants it is for can open it (private storage, database/65, 81). A tenant without the app
+// can open it once they use the app.
+// inline: a page of its own (tenant: Settings → Tenancy agreement): shown even when there is none yet, without its own
+// title.
 import { computed, markRaw, nextTick, ref } from 'vue'
 import { FileText, Images, Upload, Trash2, RefreshCw, Eye, ScrollText, CheckCircle2, X } from '@lucide/vue'
 import AgreementUpload from '@/components/AgreementUpload.vue'
@@ -18,32 +23,66 @@ import PressMenu from '@/components/PressMenu.vue'
 import { useRentalStore } from '@/stores/rental'
 import { askConfirm } from '@/composables/useConfirm'
 import { usePressMenu } from '@/composables/usePressMenu'
-import { currentAgreement, isPdfFile, MAX_PAGES } from '@/lib/agreement'
+import { agreementSaveName, currentAgreement, isPdfFile, MAX_PAGES } from '@/lib/agreement'
 
 const props = defineProps({
-  tenantId: { type: String, required: true },
+  tenantId: { type: String, default: null },
+  rentalId: { type: String, default: null },
+  propertyId: { type: String, default: null },
   editable: { type: Boolean, default: false },
   inline: { type: Boolean, default: false },
 })
 const rental = useRentalStore()
-const ag = computed(() => currentAgreement(rental.tenant_agreements.filter((a) => a.tenantId === props.tenantId)))
+
+// A property's own page (no tenant given) or a tenant's
+const placeMode = computed(() => !props.tenantId && Boolean(props.rentalId || props.propertyId))
+const tenant = computed(() => (props.tenantId ? (rental.tenantById(props.tenantId) ?? null) : null))
+const firstName = computed(() => tenant.value?.name?.split(' ')[0] ?? 'this tenant')
+// The property: the one given, or the one the tenant lives in now ({ rentalId } | { propertyId }, with its name)
+const place = computed(() => {
+  if (placeMode.value) {
+    return props.rentalId
+      ? { rentalId: props.rentalId, name: rental.rentalById(props.rentalId)?.name ?? 'this rental' }
+      : { propertyId: props.propertyId, name: rental.propertyById(props.propertyId)?.name ?? 'this house' }
+  }
+  return props.tenantId ? rental.agreementPlaceOf(props.tenantId) : null
+})
+const own = computed(() => currentAgreement(props.tenantId ? rental.tenant_agreements.filter((a) => a.tenantId === props.tenantId) : []))
+const placeAg = computed(() => currentAgreement(place.value ? rental.placeAgreementRows(place.value) : []))
+const hasOwn = computed(() => own.value.files.length > 0)
+const hasPlace = computed(() => placeAg.value.files.length > 0)
+// What shows: a property's own agreement; for a tenant, their own, otherwise their property's
+const fromPlace = computed(() => !placeMode.value && !hasOwn.value && hasPlace.value)
+const ag = computed(() => (placeMode.value || fromPlace.value ? placeAg.value : own.value))
 const has = computed(() => ag.value.files.length > 0)
-const tenant = computed(() => rental.tenantById(props.tenantId) ?? null)
-const firstName = computed(() => tenant.value?.name?.split(' ')[0] ?? 'the tenant')
-const emptyText = computed(() =>
-  props.editable
-    ? `No agreement yet. Take or choose photos of the agreement's pages (up to ${MAX_PAGES}): they are uploaded as one PDF.`
-    : 'Your landlord has not added your tenancy agreement yet. It shows here as soon as they do.',
-)
+const everyone = computed(() => (place.value?.rentalId ? 'every tenant in its rooms' : 'every tenant of this house'))
+
+// One small line under the title, for the landlord: who it is for
+const note = computed(() => {
+  if (!props.editable || !has.value) return ''
+  if (placeMode.value) return place.value?.rentalId ? 'For every room in this rental' : 'For every tenant of this house'
+  if (fromPlace.value) return `The agreement of ${place.value?.name}`
+  return hasPlace.value ? `Only for ${firstName.value}` : ''
+})
+const emptyText = computed(() => {
+  if (!props.editable) return 'Your landlord has not added your tenancy agreement yet. It shows here as soon as they do.'
+  if (placeMode.value) {
+    return `No agreement yet. Upload one here and ${everyone.value} sees it, tenants added later too. A tenant can still be given their own.`
+  }
+  const also = place.value ? ` Or upload one on the page of ${place.value.name}, for every tenant there.` : ''
+  return `No agreement yet. Take or choose photos of the agreement's pages (up to ${MAX_PAGES}): they are uploaded as one PDF.${also}`
+})
 
 // ── Open it inside the app (a private link that works for an hour, asked for when it is opened) ──
 const viewerOpen = ref(false)
 const viewerStart = ref(0)
 const photosOnly = computed(() => ag.value.kind === 'photos')
+// Landlord: a download icon at the top saves it as "Tenancy agreement.pdf"
 const viewItems = computed(() =>
-  ag.value.files.map((a, i) => ({
-    name: photosOnly.value && ag.value.files.length > 1 ? `Page ${i + 1}` : a.fileName,
+  ag.value.files.map((a, i, all) => ({
+    name: photosOnly.value && all.length > 1 ? `Page ${i + 1}` : a.fileName,
     kind: isPdfFile(a) ? 'pdf' : 'image',
+    saveAs: agreementSaveName(a, i, all.length),
     load: () => rental.fileUrl('agreements', a.filePath),
   })),
 )
@@ -53,12 +92,17 @@ function view(i = 0) {
 }
 
 // ── Its options: press and hold the card (right-click on computers); in the open agreement, the ⋮ next to zoom ──
+// The property's agreement on a tenant's page: it can be changed for this tenant only (deleting it is on the
+// property's page). A tenant's own, when the property has one: deleting it brings the property's back.
+const changeLabel = computed(() => (fromPlace.value ? `Change for ${firstName.value}` : 'Change agreement'))
+const canDelete = computed(() => props.editable && has.value && !fromPlace.value)
+const deleteLabel = computed(() => (!placeMode.value && hasPlace.value ? `Delete ${firstName.value}'s own` : 'Delete'))
 const menu = usePressMenu()
 const viewerActions = computed(() =>
   props.editable
     ? [
-        { key: 'change', label: 'Change agreement', icon: markRaw(RefreshCw), tone: 'bg-sky-50 text-sky-700', run: () => fromViewer(startUpload) },
-        { key: 'delete', label: 'Delete', icon: markRaw(Trash2), danger: true, run: () => fromViewer(remove) },
+        { key: 'change', label: changeLabel.value, icon: markRaw(RefreshCw), tone: 'bg-sky-50 text-sky-700', run: () => fromViewer(startUpload) },
+        ...(canDelete.value ? [{ key: 'delete', label: deleteLabel.value, icon: markRaw(Trash2), danger: true, run: () => fromViewer(remove) }] : []),
       ]
     : [],
 )
@@ -79,21 +123,41 @@ function startUpload() {
   uploadOpen.value = false
   nextTick(() => (uploadOpen.value = true))
 }
+// Who the upload is for: this property, or this tenant (their own)
+const upload = computed(() =>
+  placeMode.value
+    ? { tenantId: null, rentalId: place.value?.rentalId ?? null, propertyId: place.value?.propertyId ?? null, name: place.value?.name ?? '', replacing: has.value, title: '' }
+    : { tenantId: props.tenantId, rentalId: null, propertyId: null, name: tenant.value?.name ?? '', replacing: hasOwn.value, title: fromPlace.value ? `Agreement for ${firstName.value}` : '' },
+)
 const flash = ref('')
 let flashTimer = null
 function onUploaded({ pages }) {
-  flash.value = `The agreement was uploaded as one PDF (${pages} page${pages === 1 ? '' : 's'}).`
+  const who = placeMode.value ? ` ${everyone.value[0].toUpperCase()}${everyone.value.slice(1)} sees it.` : hasPlace.value ? ` Only ${firstName.value} sees this one.` : ''
+  flash.value = `The agreement was uploaded as one PDF (${pages} page${pages === 1 ? '' : 's'}).${who}`
   clearTimeout(flashTimer)
   flashTimer = setTimeout(() => (flash.value = ''), 6000)
 }
-const remove = () =>
-  askConfirm({
-    title: 'Delete the tenancy agreement?',
-    text: `${ag.value.files.length > 1 ? `All ${ag.value.files.length} pages are` : 'It is'} removed for good, for you and ${firstName.value}.`,
+function remove() {
+  const pagesText = ag.value.files.length > 1 ? `All ${ag.value.files.length} pages are` : 'It is'
+  if (placeMode.value) {
+    return askConfirm({
+      title: `Delete the tenancy agreement of ${place.value?.name}?`,
+      text: `${pagesText} removed for good. Tenants living there no longer see it (a tenant with their own keeps theirs).`,
+      confirm: 'Delete',
+      tone: 'danger',
+      action: () => rental.deletePlaceAgreement(place.value),
+    })
+  }
+  return askConfirm({
+    title: hasPlace.value ? `Delete ${firstName.value}'s own agreement?` : 'Delete the tenancy agreement?',
+    text: hasPlace.value
+      ? `${pagesText} removed for good. ${firstName.value} then sees the agreement of ${place.value?.name} again.`
+      : `${pagesText} removed for good, for you and ${firstName.value}.`,
     confirm: 'Delete',
     tone: 'danger',
     action: () => rental.deleteTenantAgreement(props.tenantId),
   })
+}
 </script>
 
 <template>
@@ -111,7 +175,10 @@ const remove = () =>
             <FileText v-if="ag.kind === 'pdf'" class="size-6" /><Images v-else class="size-6" />
             <span class="ag-cover-tag">{{ ag.kind === 'pdf' ? 'PDF' : ag.files.length }}</span>
           </span>
-          <span class="min-w-0 flex-1 truncate font-semibold text-slate-900" data-agreement-name>Tenancy agreement</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold text-slate-900" data-agreement-name>Tenancy agreement</span>
+            <span v-if="note" class="mt-0.5 block truncate text-xs text-slate-500" data-agreement-note>{{ note }}</span>
+          </span>
         </button>
       </div>
       <div v-else class="flex items-center gap-3 px-4 py-4 sm:px-5" data-agreement-empty>
@@ -135,18 +202,28 @@ const remove = () =>
         <template v-if="editable">
           <button type="button" class="menu-item" role="menuitem" data-menu-change @click="close(); startUpload()">
             <span class="menu-ico bg-sky-50 text-sky-700"><RefreshCw class="size-4" /></span>
-            <span class="flex-1 text-left">Change agreement</span>
+            <span class="flex-1 text-left">{{ changeLabel }}</span>
           </button>
-          <button type="button" class="menu-item menu-item-danger" role="menuitem" data-menu-delete @click="close(); remove()">
+          <button v-if="canDelete" type="button" class="menu-item menu-item-danger" role="menuitem" data-menu-delete @click="close(); remove()">
             <span class="menu-ico"><Trash2 class="size-4" /></span>
-            <span class="flex-1 text-left">Delete</span>
+            <span class="flex-1 text-left">{{ deleteLabel }}</span>
           </button>
         </template>
       </template>
     </PressMenu>
 
-    <AgreementUpload v-if="editable" v-model="uploadOpen" :tenant-id="tenantId" :tenant-name="tenant?.name ?? ''" :replacing="has" @done="onUploaded" />
-    <DocViewer v-model="viewerOpen" :items="viewItems" :start="viewerStart" title="Tenancy agreement" :actions="viewerActions" />
+    <AgreementUpload
+      v-if="editable"
+      v-model="uploadOpen"
+      :tenant-id="upload.tenantId"
+      :rental-id="upload.rentalId"
+      :property-id="upload.propertyId"
+      :name="upload.name"
+      :replacing="upload.replacing"
+      :title="upload.title"
+      @done="onUploaded"
+    />
+    <DocViewer v-model="viewerOpen" :items="viewItems" :start="viewerStart" title="Tenancy agreement" :actions="viewerActions" :downloadable="editable" />
   </section>
 </template>
 

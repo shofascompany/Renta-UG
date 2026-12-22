@@ -534,7 +534,7 @@ const tips = computed(() => {
                   <p class="text-xs font-semibold tracking-[0.12em] text-slate-400 uppercase">
                     {{ plan.rows.length > 1 ? `Paid in ${plan.rows.length} payments` : 'Payment received' }}
                   </p>
-                  <p class="text-xs font-semibold text-brand-700">{{ plan.days }} of 30 days covered</p>
+                  <p class="text-xs font-semibold text-brand-700">{{ plan.days }} of {{ plan.len }} days covered</p>
                 </div>
                 <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
                   <span class="block h-full rounded-full bg-gradient-to-r from-teal-400 to-teal-700" :style="{ width: `${Math.min(100, Math.round((plan.paid / plan.rent) * 100))}%` }" />

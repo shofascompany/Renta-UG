@@ -2,11 +2,12 @@
 import { computed } from 'vue'
 import { CalendarCheck2 } from '@lucide/vue'
 import { formatUGX } from '@/utils/format'
-import { coverage, debtSplit, durationText, isoDay } from '@/utils/rentCycle'
+import { coverage, debtSplit, durationText, isoDay, partsText } from '@/utils/rentCycle'
 
 // What a payment buys, in one small card: the time it adds and the date the rent then runs to. One short extra line
 // only when it matters: debt days paid first, still behind, or a part payment.
-// Same rules as the database (database/52 + 61 + 63): a rent month is 30 days, part of a month's rent buys days.
+// Same rules as the database (database/82): a rent month is a calendar month (paid on 30 June → 30 July), part of a
+// month's rent buys days.
 const props = defineProps({
   tenant: Object, // { leaseEnd, name }
   dues: { type: Array, default: () => [] }, // unpaid rent months, oldest first
@@ -30,8 +31,13 @@ const short = computed(() => {
   return props.rent > 0 && left % props.rent ? props.rent - (left % props.rent) : 0
 })
 const days = (n) => `${n} day${n === 1 ? '' : 's'}`
-// The headline: time added (or debt days paid, when that is all it does)
-const added = computed(() => (split.value.debtPaid && !split.value.added ? null : durationText(split.value.debtPaid ? split.value.added : c.value.days)))
+// The headline: time added (or debt days paid, when that is all it does). A rent month paid in full reads "1 month"
+// whatever its length; after debt days, the time from the end of the debt to the new end, in calendar months.
+const added = computed(() => {
+  const s = split.value
+  if (s.debtPaid && !s.added) return null
+  return s.debtPaid ? durationText(s.added, s.to) : partsText(c.value.parts)
+})
 // One extra line, only when it is useful
 const extra = computed(() => {
   const s = split.value

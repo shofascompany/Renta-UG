@@ -47,7 +47,7 @@ const landlordTopics = computed(() => [
           'Say how many houses and rooms you will register. Renta UG picks the package that fits.',
           'Pay your subscription (by mobile money, or in cash to Renta UG). Your account opens as soon as Renta UG confirms it.',
           'Add your properties: houses, or a rental with its rooms, and the monthly rent of each.',
-          'Add your MTN and Airtel numbers under Payments → Mobile money numbers, so tenants can pay you.',
+          'Add your MTN and Airtel numbers and your bank accounts under Payments → Mobile money & bank, so tenants can pay you.',
           'Add your tenants and give each one their connection code.',
         ],
       },
@@ -134,6 +134,13 @@ const landlordTopics = computed(() => [
         ],
       },
       {
+        q: 'Can one tenancy agreement be for a whole house or rental?',
+        a: [
+          'Yes. Open the house (or the rental) under Properties and upload it under Tenancy agreement, the same way. Every tenant of that house, or of every room in that rental, then sees it, including tenants you add later.',
+          'A tenant who needs a different one: open their page and tap Change for them. Only that tenant gets the new one. Delete theirs to give them the house’s agreement again.',
+        ],
+      },
+      {
         q: 'A tenant wants to leave.',
         a: ['Their request appears under Requests to leave with their reason and rating. Approve it to end the tenancy: the room becomes empty and the tenant moves to Records with all their history kept. Or decline it with a short note.'],
       },
@@ -158,15 +165,19 @@ const landlordTopics = computed(() => [
         ],
       },
       {
-        q: 'How do I record cash?',
-        a: ['Open Payments → Record payment, choose the tenant, the amount and the date. It counts at once and the tenant is told.'],
+        q: 'How do I record a payment?',
+        a: [
+          'Open Payments → Record payment (or Record payment on the tenant’s page), choose how it was paid: cash, mobile money or bank. Then choose the tenant, the amount and the date. It counts at once and the tenant is told.',
+          'It works for every tenant, with the app or without a smartphone. If the tenant already sent that payment in the app, confirm it under Payments to confirm instead, so it is not counted twice.',
+        ],
       },
       {
         q: 'How does rental time work?',
         a: [
           'You choose the date of the first payment: the tenant’s first month starts that day. Each month paid adds one month from where the last one ended.',
+          'A month runs to the same date of the next month: paid on 30 June for 1 month, it ends on 30 July; for 6 months, on 30 December. A month that starts on a date the next month does not have ends on that month’s last day (31 January → 28 February), and the month after is back on the 31st.',
           'If a tenant pays late, the late days are “debt days”: the new month still ends one month after the old end.',
-          'Part payments buy days: half a month’s rent gives 15 days. The rest stays as a balance; once the month is paid in full it counts as the whole month.',
+          'Part payments buy days: half a month’s rent gives half the days of that month. The rest stays as a balance; once the month is paid in full it counts as the whole month.',
         ],
       },
       {
@@ -236,7 +247,7 @@ const tenantTopics = computed(() => [
       {
         q: 'Can I pay part of my rent?',
         a: [
-          'Yes, any amount. Part of the rent buys part of the month in days: half the rent gives about 15 days. The pay page shows exactly how many days your money lasts.',
+          'Yes, any amount. Part of the rent buys part of the month in days: half the rent gives half the days of that month. The pay page shows exactly how many days your money lasts.',
           'The rest stays as your balance. On the Payments page tap Complete payment to top it up whenever you can; once the month is paid in full it counts as the whole month.',
         ],
       },
@@ -257,7 +268,10 @@ const tenantTopics = computed(() => [
     items: [
       {
         q: 'What is rental time?',
-        a: ['The period your rent covers. It starts on the day of your first payment and grows by one month for every month you pay. Your dashboard shows the days left.'],
+        a: [
+          'The period your rent covers. It starts on the day of your first payment and grows by one month for every month you pay. Your dashboard shows the days left.',
+          'A month runs to the same date of the next month: paid on 30 June for 1 month, your rent runs to 30 July; for 6 months, to 30 December.',
+        ],
       },
       {
         q: 'What are debt days?',
@@ -280,7 +294,7 @@ const tenantTopics = computed(() => [
       },
       {
         q: 'Where is my tenancy agreement?',
-        a: ['Open Settings → Tenancy agreement (it is also on My home). It shows the tenancy agreement your landlord uploaded: tap it to open it. Only you and your landlord can open it.'],
+        a: ['Open Settings → Tenancy agreement (it is also on My home). It shows the tenancy agreement your landlord uploaded for you, or the one for your whole house: tap it to open it. Only your landlord and the tenants it is for can open it.'],
       },
       {
         q: 'How do I move out?',

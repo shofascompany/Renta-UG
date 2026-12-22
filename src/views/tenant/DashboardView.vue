@@ -342,7 +342,7 @@ const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'nu
         <p class="mt-0.5 text-2xl font-semibold tracking-tight" :class="endingSoon ? 'text-amber-700' : 'text-slate-900'">
           <template v-if="daysLeft === null">Not started</template>
           <template v-else-if="daysLeft < 0"><span class="text-red-600">{{ debtDays }} debt day{{ debtDays === 1 ? '' : 's' }}</span></template>
-          <template v-else>{{ timeLeft(daysLeft) }}</template>
+          <template v-else>{{ timeLeft(daysLeft, tenant?.leaseEnd) }}</template>
         </p>
         <template v-if="tenant?.leaseEnd">
           <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-200/70">

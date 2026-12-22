@@ -247,7 +247,7 @@ function onSaved(t) {
             <td class="px-4 py-3 text-slate-700">{{ t.house }}</td>
             <td class="px-4 py-3 whitespace-nowrap text-slate-700">
               {{ formatDate(t.leaseEnd) }}
-              <p class="text-xs" :class="t.leaseDays !== null && t.leaseDays <= 30 ? 'font-semibold text-amber-700' : 'text-slate-500'">{{ timeLeft(t.leaseDays) }}</p>
+              <p class="text-xs" :class="t.leaseDays !== null && t.leaseDays <= 30 ? 'font-semibold text-amber-700' : 'text-slate-500'">{{ timeLeft(t.leaseDays, t.leaseEnd) }}</p>
             </td>
             <td class="px-4 py-3 font-semibold whitespace-nowrap tabular-nums" :class="t.balance ? 'text-slate-900' : 'text-slate-400'">{{ formatUGX(t.balance) }}</td>
             <td class="px-4 py-3">
@@ -278,7 +278,7 @@ function onSaved(t) {
                 <UserCog v-if="t.account === 'managed'" class="size-3.5 shrink-0 text-slate-400" />
                 <Smartphone v-else-if="t.account === 'app'" class="size-3.5 shrink-0 text-emerald-600" />
               </p>
-              <p class="truncate text-xs text-slate-500">{{ t.house }} · {{ timeLeft(t.leaseDays) }}</p>
+              <p class="truncate text-xs text-slate-500">{{ t.house }} · {{ timeLeft(t.leaseDays, t.leaseEnd) }}</p>
             </div>
             <div class="shrink-0 text-right">
               <p class="text-sm font-semibold tabular-nums" :class="t.balance ? 'text-slate-900' : 'text-slate-400'">{{ formatUGX(t.balance) }}</p>

@@ -78,7 +78,7 @@ const saveEdit = () => run(() => rental.adminUpdateTenant(props.id, form))
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile glass label="Place" :value="rental.placeName(placeId)" :hint="t.propertyId ? 'Renting now' : `Left ${formatDate(t.endedAt)}`" :icon="House" />
           <StatTile glass label="Landlord" :value="landlord?.name ?? '—'" :hint="landlord?.phone ?? landlord?.email" :icon="Briefcase" tile="tile-sky" :to="landlord ? `/admin2026/landlords/${landlord.id}` : null" />
-          <StatTile glass label="Rental time" :value="t.leaseEnd ? timeLeft(left) : 'Not started'" :hint="t.leaseEnd ? `Paid to ${formatDate(t.leaseEnd)}` : 'Starts when they pay'" :icon="CalendarClock" tile="tile-violet" />
+          <StatTile glass label="Rental time" :value="t.leaseEnd ? timeLeft(left, t.leaseEnd) : 'Not started'" :hint="t.leaseEnd ? `Paid to ${formatDate(t.leaseEnd)}` : 'Starts when they pay'" :icon="CalendarClock" tile="tile-violet" />
           <StatTile glass :label="pay?.label ?? 'Rent'" :value="pay?.key === 'paid' ? 'Paid' : formatUGX(pay?.owed ?? owed)" :hint="`${pay?.how || pay?.detail || ''} · ${formatUGX(paid)} paid in total`" :icon="pay?.key === 'paid' ? Wallet : TriangleAlert" tile="tile-amber" :alert="pay?.key !== 'paid'" />
         </div>
       </template>

@@ -5,10 +5,54 @@ import assert from 'node:assert/strict'
 import { jsPDF } from 'jspdf'
 import {
   MAX_PAGES, MAX_FILE_MB, FILE_TYPES, filePart, currentAgreement, agreementKindText, agreementFileName, extOf, pdfPageSize,
-  exifOrientation, jpegSize, jpegForPdf, pagesToPdf, isPdfFile, isPhotoFile, mb,
+  exifOrientation, jpegSize, jpegForPdf, pagesToPdf, isPdfFile, isPhotoFile, mb, agreementsInUse, agreementSaveName,
 } from '../src/lib/agreement.js'
 
 const row = (id, name, createdAt) => ({ id, filePath: `landlord/tenant/${name}`, fileName: name, createdAt })
+
+test('the agreements in use: every house, rental and current tenant with one, newest first', () => {
+  const pdf = (id, owner, at) => ({ id, filePath: `l/${owner}/${Date.parse(at)}-p01-tenancy-agreement.pdf`, fileName: 'Tenancy agreement.pdf', createdAt: at })
+  const data = {
+    properties: [{ id: 'h1', name: 'Kisaasi House' }, { id: 'r1room', name: 'Room 3', rentalId: 'b1' }, { id: 'h2', name: 'Ntinda House' }],
+    rentals: [{ id: 'b1', name: 'Kira Rentals' }],
+    tenants: [
+      { id: 't1', name: 'Jane Doe', propertyId: 'r1room' },
+      { id: 't2', name: 'Moved Out', propertyId: null },
+      { id: 't3', name: 'John Kamera', propertyId: 'h2' },
+    ],
+    placeAgreements: [
+      { ...pdf('a1', 'property-h1', '2026-12-01T10:00:00Z'), propertyId: 'h1', rentalId: null },
+      { ...pdf('a2', 'rental-b1', '2026-12-05T10:00:00Z'), propertyId: null, rentalId: 'b1' },
+      { ...pdf('a3', 'property-gone', '2026-12-06T10:00:00Z'), propertyId: 'gone', rentalId: null }, // a house deleted since
+    ],
+    tenantAgreements: [
+      { ...pdf('a4', 't1', '2026-12-03T10:00:00Z'), tenantId: 't1' },
+      { ...pdf('a5', 't2', '2026-12-07T10:00:00Z'), tenantId: 't2' }, // moved out: no longer in use
+      { ...pdf('a6', 't3', '2026-12-02T10:00:00Z'), tenantId: 't3' },
+    ],
+  }
+  const list = agreementsInUse(data)
+  assert.deepEqual(list.map((x) => x.key), ['rental:b1', 'tenant:t1', 'tenant:t3', 'house:h1'])
+  assert.deepEqual(list.map((x) => [x.kind, x.name, x.where]), [
+    ['rental', 'Kira Rentals', 'Every room'],
+    ['tenant', 'Jane Doe', 'Room 3 · Kira Rentals · only for them'],
+    ['tenant', 'John Kamera', 'Ntinda House · only for them'],
+    ['house', 'Kisaasi House', 'Every tenant of this house'],
+  ])
+  assert.equal(list[0].ag.kind, 'pdf')
+  // the one being changed is not listed (a tenant's own; a house's; a rental's)
+  assert.ok(!agreementsInUse({ ...data, exclude: { tenantId: 't1' } }).some((x) => x.key === 'tenant:t1'))
+  assert.ok(agreementsInUse({ ...data, exclude: { tenantId: 't1' } }).some((x) => x.key === 'rental:b1')) // their rental's stays
+  assert.ok(!agreementsInUse({ ...data, exclude: { propertyId: 'h1' } }).some((x) => x.key === 'house:h1'))
+  assert.ok(!agreementsInUse({ ...data, exclude: { rentalId: 'b1' } }).some((x) => x.key === 'rental:b1'))
+  assert.deepEqual(agreementsInUse(), [])
+})
+
+test('a downloaded agreement is named "Tenancy agreement"', () => {
+  assert.equal(agreementSaveName({ filePath: 'l/t/1765612345678-p01-tenancy-agreement-john.pdf' }), 'Tenancy agreement.pdf')
+  assert.equal(agreementSaveName({ filePath: 'l/t/1765612345678-p02-x.JPG' }, 1, 3), 'Tenancy agreement - page 2.jpg')
+  assert.equal(agreementSaveName({ filePath: 'l/t/1-x.pdf' }, 0, 2), 'Tenancy agreement - part 1.pdf')
+})
 
 test('up to 10 pages, 50 MB a file, photos or PDF', () => {
   assert.equal(MAX_PAGES, 10)

@@ -1,3 +1,6 @@
+import { daysBetween, monthsBetween, plusMonths } from './rentCycle.js'
+import { moveDay } from './exactTime.js'
+
 const ugx = new Intl.NumberFormat('en-UG', { style: 'currency', currency: 'UGX', maximumFractionDigits: 0 })
 
 export const formatUGX = (n) => ugx.format(n ?? 0)
@@ -35,16 +38,24 @@ export const timeAgo = (d) => {
   return formatDate(d)
 }
 
-// "2 months, 5 days left" style wording for a number of days
-export function timeLeft(days) {
+// "2 months, 5 days left" style wording for a number of days. end: the day the rent ends ('YYYY-MM-DD'): the months are
+// then calendar months (database/82: paid on 30 June, on 30 June "1 month left"). Without it a month is 30 days.
+export function timeLeft(days, end = null) {
   if (days === null || days === undefined) return 'Starts when they pay'
   if (days < 0) return `${Math.abs(days)} debt day${days === -1 ? '' : 's'}` // month ended, not paid yet
   if (days === 0) return 'Just ended' // not one complete day since the end
-  // A rent month is 30 days
-  if (days < 30) return `${days} day${days === 1 ? '' : 's'} left`
-  const months = Math.floor(days / 30)
+  let months
+  let rest
+  if (end) {
+    const from = moveDay(end, -days) // today, counted back from the end
+    months = monthsBetween(from, String(end).slice(0, 10))
+    rest = days - daysBetween(from, plusMonths(from, months))
+  } else {
+    months = Math.floor(days / 30)
+    rest = days - months * 30
+  }
+  if (!months) return `${days} day${days === 1 ? '' : 's'} left`
   if (months < 12) {
-    const rest = days - months * 30
     return `${months} month${months === 1 ? '' : 's'}${rest ? `, ${rest} day${rest === 1 ? '' : 's'}` : ''} left`
   }
   const years = Math.floor(months / 12)

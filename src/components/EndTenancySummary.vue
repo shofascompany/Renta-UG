@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ArrowRight, Check, CalendarCheck, CircleAlert, DoorOpen, HandCoins, Hourglass } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { formatUGX, formatDate } from '@/utils/format'
+import { isoDay, monthsBetween } from '@/utils/rentCycle'
 
 // What ending a tenancy means, at a glance: who leaves which room, how the stay stands (paid, owed,
 // days left) and what happens next. Used wherever a tenancy can be ended, so it reads the same everywhere.
@@ -31,7 +32,9 @@ const since = computed(() => props.tenant.leaseStart ?? props.tenant.createdAt)
 const stayed = computed(() => {
   if (!since.value) return ''
   const days = Math.max(1, Math.round((Date.now() - new Date(since.value).getTime()) / 86400000))
-  return days < 30 ? plural(days, 'day') : plural(Math.floor(days / 30), 'month') // a rent month is 30 days
+  // Calendar months (database/82): from 30 June, on 30 July "1 month"
+  const months = monthsBetween(isoDay(since.value), isoDay(new Date()))
+  return months < 1 ? plural(days, 'day') : plural(months, 'month')
 })
 
 const pay = computed(() => rental.payStateFor(props.tenant.id)) // Paid / Part paid / Not paid

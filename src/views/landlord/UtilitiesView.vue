@@ -27,8 +27,8 @@ import UtilityPaymentRow from '@/components/utilities/UtilityPaymentRow.vue'
 // landlord set (database/79). Three pages at the top:
 //   Utilities       what the landlord charges, and how each is going (tap one → its own page)
 //   Record payment  tenants' payments waiting to be confirmed, and money received to record (counts at once): the
-//                   utility, who paid, the amount (the days it pays for are worked out from it) and a note, then what
-//                   it covers and Confirm. How it was paid is not asked.
+//                   utility, who paid and the amount (the days it pays for are worked out from it), then what it
+//                   covers and Confirm. How it was paid and a note are not asked.
 //   Records         every utility payment, by day, each with its receipt (new ones: the one-time green button)
 // A payment opens on its own full page (views/UtilityPaymentView.vue). Dates are in full, with the year.
 const rental = useRentalStore()
@@ -123,7 +123,6 @@ const recUtility = ref(typeof route.query.utility === 'string' ? route.query.uti
 const recTenant = ref('')
 const recAmountText = ref('')
 const amountEdited = ref(false)
-const recNote = ref('')
 watch(activeUtilities, (list) => !list.some((u) => u.id === recUtility.value) && (recUtility.value = list[0]?.id ?? ''), { immediate: true })
 const recU = computed(() => rental.utilityById(recUtility.value) ?? null)
 const recPayers = computed(() => (recU.value ? rental.payersOf(recU.value) : []))
@@ -209,11 +208,9 @@ async function record() {
       utilityId: recU.value.id,
       amount: recAmount.value,
       tenantId: recT.value.id,
-      note: recNote.value,
     })
     recDoneId.value = res?.id ?? null
     recTenant.value = recPayers.value.length === 1 ? recPayers.value[0].id : ''
-    recNote.value = ''
     useSuggested()
   } catch (e) {
     recError.value = e.message
@@ -507,10 +504,6 @@ async function downloadOnce(p) {
                 <p v-if="recCheck" class="mt-1.5 text-xs text-red-600" data-rec-check>{{ recCheck }}</p>
                 <p v-else-if="recLeftover > 0" class="mt-1.5 text-xs text-slate-500" data-rec-leftover>{{ formatUGX(recLeftover) }} of it is less than one day, so it does not add a day.</p>
                 <p v-else-if="recU" class="mt-1.5 text-xs text-slate-500">Worked out from the amount: the oldest days not paid come first.</p>
-              </div>
-              <div class="min-w-0 sm:col-span-2">
-                <label class="label" for="rec-note">Note <span class="font-normal text-slate-400">(optional)</span></label>
-                <input id="rec-note" v-model="recNote" class="input" maxlength="300" placeholder="e.g. Paid at the gate" />
               </div>
             </div>
 

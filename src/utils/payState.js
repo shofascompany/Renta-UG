@@ -1,6 +1,6 @@
 import { formatUGX, formatDate } from './format.js'
-import { RENT_MONTH_DAYS } from './rentCycle.js'
-import { DAY_MS, daysLeftAt, momentOf, moveDay, rentEnds, ugandaDay } from './exactTime.js'
+import { anchorFor, anchorOf, lengthAt, monthEnd } from './rentCycle.js'
+import { daysLeftAt, momentOf, moveDay, rentEnds, ugandaDay } from './exactTime.js'
 
 // ONE answer, everywhere in Renta UG, to "has this tenant paid?"
 //   paid    Paid       nothing owed AND their paid rental time is still running
@@ -10,8 +10,9 @@ import { DAY_MS, daysLeftAt, momentOf, moveDay, rentEnds, ugandaDay } from './ex
 // A tenant who owes UGX 0 is NOT "paid" when they have never paid or their time has run out.
 //
 // What they owe = every month in debt × the room's rent. A month counts from the moment it begins: from the exact end
-// of the paid time = 1 month, 30 × 24 hours later = 2 months… A month that is part paid counts only what is left of it.
-// It is exactly the money that brings them up to date (same rules as the database, see utils/rentCycle.js).
+// of the paid time = 1 month, the same date and time a calendar month later = 2 months… A month that is part paid
+// counts only what is left of it. It is exactly the money that brings them up to date (same rules as the database,
+// see utils/rentCycle.js).
 
 export const PAY_TONE = {
   paid: { pill: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', text: 'text-emerald-700', dot: 'bg-emerald-500' },
@@ -31,9 +32,9 @@ function howMuch(months, rent) {
 }
 
 /**
- * tenant   { propertyId, leaseEnd, leaseClock }
+ * tenant   { propertyId, leaseStart, leaseEnd, leaseClock, rentAnchor }
  * charges  this tenant's rent months: { status: 'paid'|'pending'|'overdue', amount, amountPaid, balance, dueDate,
- *          creditedDays, monthCredited }
+ *          creditedDays, monthCredited, monthDays }
  * rent     the house's monthly rent
  * when     now (a moment, or a day like 2026-11-25)
  * → { key, label, detail, owed, months: [{ amount, from }] oldest first, how: '3 months × 300,000', … }
@@ -60,12 +61,23 @@ export function payState(tenant, charges = [], rent = 0, when = Date.now()) {
   if (!end && !everPaid) {
     if (!months.length && rent > 0) months.push({ amount: rent, from: ugandaDay(now), part: false }) // the first month
   } else if (end && rent > 0) {
-    // Paying the charged months would move the paid time here…
-    const given = dues.reduce((s, p) => s + (p.monthCredited ? 0 : Math.max(0, RENT_MONTH_DAYS - (p.creditedDays ?? 0))), 0)
-    const paidTo = ends + given * DAY_MS
-    // …and every month begun after that is in debt too
-    const begun = paidTo > now ? 0 : Math.floor((now - paidTo) / (RENT_MONTH_DAYS * DAY_MS)) + 1
-    for (let i = 0; i < begun; i++) months.push({ amount: rent, from: moveDay(end, given + i * RENT_MONTH_DAYS), part: false })
+    // Paying the charged months would move the paid time here (each month as long as its calendar month; a new month off
+    // the anchor's dates makes its start the anchor, as the database does)…
+    let anchor = anchorOf(tenant)
+    let paidTo = end
+    for (const p of [...dues].sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))) {
+      if (p.monthCredited || !(p.amount > 0)) continue
+      const credited = p.creditedDays ?? 0
+      const from = moveDay(paidTo, -credited)
+      if (!(p.monthDays > 0) && !credited) anchor = anchorFor(from, anchor)
+      paidTo = moveDay(from, Math.max(credited, lengthAt(p, from, anchor)))
+    }
+    // …and every month begun after that is in debt too: one each time a month starts (at the same time of day)
+    anchor = anchorFor(paidTo, anchor)
+    const startsAt = (d) => rentEnds({ leaseEnd: d, leaseClock: tenant.leaseClock })
+    for (let from = paidTo, n = 0; startsAt(from) <= now && n < 600; from = monthEnd(from, anchor), n++) {
+      months.push({ amount: rent, from, part: false })
+    }
   }
   const owedAll = months.reduce((s, m) => s + m.amount, 0)
 

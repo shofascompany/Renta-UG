@@ -1,4 +1,5 @@
 import { formatUGX } from '../utils/format.js' // relative, so the tests can load this file too
+import { monthParts } from '../utils/rentCycle.js'
 
 // A plain landscape receipt, drawn on a canvas and saved as a PNG.
 // No decoration: just the facts someone may need to prove a rent payment.
@@ -35,12 +36,15 @@ export const receiptFileName = (r) => {
 }
 
 // Whole months are shown as months only ("1 month", "2 months"); less than a month is shown in days ("12 days").
-// A rent month is 30 days, so 30 days = 1 month. Days are added only when they are left over ("1 month 15 days").
-export function rentalTime(days) {
+// Days are added only when they are left over ("1 month 15 days"). parts: the rent months it gave time to,
+// [{ days, len }]: a month given all its days is 1 month, whatever its length (a calendar month, database/82: 28 to
+// 31 days). Without them a month is counted as 30 days.
+export function rentalTime(days, parts = null) {
   const n = Math.max(0, Math.round(Number(days) || 0))
   if (!n) return '—'
-  const months = Math.floor(n / 30)
-  const rest = n % 30
+  const split = parts?.length ? monthParts(parts) : null
+  const months = split ? split.months : Math.floor(n / 30)
+  const rest = split ? split.days : n % 30
   return [months && `${months} month${months === 1 ? '' : 's'}`, rest && `${rest} day${rest === 1 ? '' : 's'}`].filter(Boolean).join(' ')
 }
 
@@ -58,7 +62,7 @@ export function dayRange(from, to) {
 // Without that information (older payments) it stays the rent month, as before.
 function rentPeriod(r) {
   const w = r.window
-  if (w?.days && w.to) return `${dayRange(w.start ?? w.from, w.to)} · ${rentalTime(w.days)}`
+  if (w?.days && w.to) return `${dayRange(w.start ?? w.from, w.to)} · ${rentalTime(w.days, w.parts)}`
   return r.months?.length ? r.months.join(', ') : '—'
 }
 // Paid late: the days the tenant stayed without paying (this payment covers them first)
@@ -90,9 +94,10 @@ function twoLines(ctx, text, max) {
 /**
  * r = { id, amount, method, paidOn, confirmedOn, confirmedBy, months[],
  *       tenantName, tenantPhone, property, landlordName,
- *       window?: { from, to, days, start? },     the rental time it pays for (start: its first day, as written)
+ *       window?: { from, to, days, start?, parts? },  the rental time it pays for (start: its first day, as written;
+ *                                                parts: [{ days, len }] per rent month)
  *       late?: { days, from, to },               paid after the rental time had ended: the days without paying
- *       instalments?: { period, rent, paid, balance, days, current, rows: [{ id, n, at, method, amount, days, totalAfter }] } }
+ *       instalments?: { period, rent, paid, balance, days, len, current, rows: [{ id, n, at, method, amount, days, totalAfter }] } }
  * With instalments (a month paid in turns) the receipt grows a table listing every payment.
  * A utility payment (database/79): kind 'utility', utility (its name) and months (the days it pays for), forLabel
  * (the label above them, "For" when not given). Same size and look, its own title, and "Utility" / "For" in place of
@@ -237,7 +242,7 @@ export function drawReceipt(r) {
     ctx.fillStyle = INK
     ctx.font = `700 23px ${FONT}`
     ctx.fillText(
-      fit(ctx, `Paid ${formatUGX(inst.paid)} of ${formatUGX(inst.rent)} · ${inst.balance > 0 ? `Balance ${formatUGX(inst.balance)}` : 'Paid in full'} · ${inst.days} of 30 days covered`, R - L),
+      fit(ctx, `Paid ${formatUGX(inst.paid)} of ${formatUGX(inst.rent)} · ${inst.balance > 0 ? `Balance ${formatUGX(inst.balance)}` : 'Paid in full'} · ${inst.days} of ${inst.len ?? 30} days covered`, R - L),
       L,
       y,
     )

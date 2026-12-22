@@ -56,7 +56,7 @@ const payState = computed(() => {
   const total = rental.landlords.filter((l) => l.active).length
   return v.landlords
     ? { tone: 'ok', text: `Direct to landlords · ${v.landlords} of ${total} set up`, sub: 'Tenants send MTN or Airtel Mobile Money to their landlord, who confirms it.' }
-    : { tone: 'warn', text: 'No landlord has added a number yet', sub: 'Landlords add them in Payments → Mobile money numbers.' }
+    : { tone: 'warn', text: 'No landlord has added a number yet', sub: 'Landlords add them in Payments → Mobile money & bank.' }
 })
 
 // ── Automatic checks (every 20 minutes, on the server) ──

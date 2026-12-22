@@ -1,20 +1,23 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Banknote, Smartphone, CheckCircle2, ArrowLeft, CalendarDays, MessageSquareText, ChevronRight, Info } from '@lucide/vue'
+import { Banknote, Smartphone, Landmark, CheckCircle2, ArrowLeft, CalendarDays, MessageSquareText, ChevronRight, Info, Clock } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { formatUGX, formatDate, formatPeriod } from '@/utils/format'
 import { isoDay } from '@/utils/rentCycle'
 import { NETWORKS, NETWORK_IDS } from '@/lib/networks'
+import { methodText } from '@/lib/payMethods'
 import BaseModal from './BaseModal.vue'
 import TenantPicker from './TenantPicker.vue'
 import PaymentCoverage from './PaymentCoverage.vue'
 
 // Landlord records a payment they received. A card in the middle of the screen:
-//   1. Which payment?  Cash (any tenant) or Mobile money (tenants without a smartphone only;
-//      tenants with the app send it themselves and the landlord confirms it).
-//   2. Tenant, amount, the DATE it was paid (a new tenant's first month starts that day), network.
+//   1. Which payment?  Cash, mobile money or bank, for ANY tenant: with the app or without a smartphone
+//      (a tenant with the app may still hand over cash, or send money without reporting it in the app).
+//   2. Tenant, amount, the DATE it was paid (a new tenant's first month starts that day); mobile money: the network.
+//      No note is asked.
 // It counts straight away (you received it): unpaid rent first, then months ahead. The tenant is told
-// with a notification. The money is always recorded as received by you, the landlord.
+// with a notification. The money is always recorded as received by you, the landlord. Money the tenant already
+// reported in the app (waiting on Payments) is shown, so it is confirmed there rather than recorded twice.
 // tenantId: preselect a tenant. presetAmount: fill in the amount (e.g. "Complete payment": what is left)
 const props = defineProps({ tenantId: { type: String, default: null }, presetAmount: { type: Number, default: 0 } })
 const open = defineModel({ type: Boolean, default: false })
@@ -24,12 +27,11 @@ const rental = useRentalStore()
 const today = () => isoDay(new Date())
 
 const step = ref('choose') // choose | form | done
-const method = ref('cash') // cash | mobile_money
+const method = ref('cash') // cash | mobile_money | bank
 const tenantId = ref('')
 const network = ref('mtn')
 const amount = ref('')
 const paidOn = ref(today())
-const note = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref(null)
@@ -44,26 +46,28 @@ watch(
     network.value = rental.payAccountsOf()[0]?.network ?? 'mtn'
     amount.value = props.presetAmount ? String(props.presetAmount) : ''
     paidOn.value = today()
-    note.value = ''
     error.value = ''
     result.value = null
   },
   { immediate: true },
 )
 
-const noPhone = (t) => t.managedByLandlord
-const allTenants = computed(() => [...rental.currentTenants].sort((a, b) => a.name.localeCompare(b.name)))
-const tenants = computed(() => (method.value === 'mobile_money' ? allTenants.value.filter(noPhone) : allTenants.value))
-const preset = computed(() => (props.tenantId ? rental.tenantById(props.tenantId) : null))
-const mobileAllowed = computed(() => (preset.value ? noPhone(preset.value) : allTenants.value.some(noPhone)))
+// The three ways, as the card shows and words them
+const METHODS = {
+  cash: { title: 'Record cash', word: 'cash' },
+  mobile_money: { title: 'Record mobile money', word: 'mobile money' },
+  bank: { title: 'Record a bank payment', word: 'a bank payment' },
+}
+const tenants = computed(() => [...rental.currentTenants].sort((a, b) => a.name.localeCompare(b.name)))
 
 function choose(m) {
   method.value = m
-  if (tenantId.value && !tenants.value.some((t) => t.id === tenantId.value)) tenantId.value = ''
   step.value = 'form'
 }
 
 const tenant = computed(() => rental.tenantById(tenantId.value) ?? null)
+// Money this tenant reported in the app that is still waiting for you
+const waiting = computed(() => (tenantId.value ? rental.cashForTenant(tenantId.value).filter((c) => c.status === 'pending') : []))
 const dues = computed(() => (tenantId.value ? rental.duesForTenant(tenantId.value) : []))
 const charged = computed(() => dues.value.reduce((s, p) => s + p.balance, 0))
 // Everything in debt: the months charged and the months begun since their paid time ended
@@ -102,7 +106,6 @@ async function save() {
       tenantId: tenantId.value,
       amount: value.value,
       paidOn: paidOn.value,
-      note: note.value,
       method: method.value,
       network: method.value === 'mobile_money' ? network.value : null,
     })
@@ -119,26 +122,37 @@ async function save() {
 </script>
 
 <template>
-  <BaseModal v-model="open" center width="max-w-md" :title="step === 'done' ? 'Payment recorded' : step === 'form' ? (method === 'cash' ? 'Record cash' : 'Record mobile money') : 'Record a payment'">
-    <!-- 1. Which payment -->
+  <BaseModal v-model="open" center width="max-w-md" :title="step === 'done' ? 'Payment recorded' : step === 'form' ? METHODS[method].title : 'Record a payment'">
+    <!-- 1. Which payment (any tenant: with the app or without a smartphone) -->
     <div v-if="step === 'choose'" class="space-y-3">
-      <p class="text-sm text-slate-500">Which payment are you recording?</p>
-      <button type="button" class="kind-card kind-cash" @click="choose('cash')">
+      <p class="text-sm text-slate-500">How was the money paid to you?</p>
+      <button type="button" class="kind-card kind-cash" data-record-method="cash" @click="choose('cash')">
         <span class="kind-ico"><Banknote class="size-6" /></span>
         <span class="min-w-0 flex-1 text-left">
           <span class="block text-base font-semibold">Cash</span>
-          <span class="block text-xs opacity-80">Money handed to you by any tenant</span>
+          <span class="block text-xs opacity-80">Money handed to you</span>
         </span>
         <ChevronRight class="size-5 opacity-70" />
       </button>
-      <button type="button" class="kind-card kind-momo" :disabled="!mobileAllowed" @click="choose('mobile_money')">
+      <button type="button" class="kind-card kind-momo" data-record-method="mobile_money" @click="choose('mobile_money')">
         <span class="kind-ico"><Smartphone class="size-6" /></span>
         <span class="min-w-0 flex-1 text-left">
           <span class="block text-base font-semibold">Mobile money</span>
-          <span class="block text-xs opacity-80">{{ mobileAllowed ? 'MTN or Airtel from a tenant without a smartphone' : 'Only for tenants without a smartphone. Others send it in the app.' }}</span>
+          <span class="block text-xs opacity-80">MTN or Airtel sent to your number</span>
         </span>
         <ChevronRight class="size-5 opacity-70" />
       </button>
+      <button type="button" class="kind-card kind-bank" data-record-method="bank" @click="choose('bank')">
+        <span class="kind-ico"><Landmark class="size-6" /></span>
+        <span class="min-w-0 flex-1 text-left">
+          <span class="block text-base font-semibold">Bank</span>
+          <span class="block text-xs opacity-80">A transfer or deposit into your bank account</span>
+        </span>
+        <ChevronRight class="size-5 opacity-70" />
+      </button>
+      <p class="flex items-start gap-2 pt-0.5 text-xs text-slate-500">
+        <Info class="mt-px size-3.5 shrink-0" /> For every tenant, with the app or without a smartphone. It counts at once.
+      </p>
     </div>
 
     <!-- 2. Details -->
@@ -149,13 +163,18 @@ async function save() {
 
       <div>
         <p class="label">Tenant</p>
-        <TenantPicker
-          v-model="tenantId"
-          :tenants="tenants"
-          :empty="method === 'mobile_money' ? 'No tenants without a smartphone.' : 'No tenants yet.'"
-        />
-        <p v-if="method === 'mobile_money'" class="mt-1.5 text-xs text-slate-500">Only tenants without a smartphone. Tenants with the app send mobile money themselves and you confirm it.</p>
+        <TenantPicker v-model="tenantId" :tenants="tenants" empty="No tenants yet." />
       </div>
+
+      <!-- Already reported in the app and waiting: confirm that one rather than recording it again -->
+      <p v-if="waiting.length" class="flex items-start gap-2.5 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900" data-record-waiting>
+        <Clock class="mt-0.5 size-4 shrink-0" />
+        <span>
+          {{ tenant ? tenant.name.split(' ')[0] : 'This tenant' }} already says they paid
+          {{ waiting.map((c) => `${formatUGX(c.amount)} (${methodText(c)})`).join(' and ') }}. It is waiting on the Payments page: if
+          that is the same money, confirm it there instead of recording it again.
+        </span>
+      </p>
 
       <div v-if="method === 'mobile_money'">
         <p class="label">Network it came on</p>
@@ -208,10 +227,6 @@ async function save() {
           <p v-if="balanceAfter" class="bg-slate-50 px-3 py-2 text-xs text-slate-600">They'll still owe <strong class="text-slate-900">{{ formatUGX(balanceAfter) }}</strong>.</p>
         </div>
 
-        <div>
-          <label class="label" for="rp-note">Note <span class="font-normal text-slate-400">(optional)</span></label>
-          <input id="rp-note" v-model="note" class="input" maxlength="200" :placeholder="method === 'cash' ? 'e.g. Paid at the gate' : 'e.g. Transaction ID'" />
-        </div>
         <p class="flex items-center gap-2 text-xs text-slate-500">
           <MessageSquareText class="size-4 shrink-0 text-brand-600" /> {{ tenant.name.split(' ')[0] }} gets a notification that it was received.
         </p>
@@ -232,7 +247,7 @@ async function save() {
       <span class="done-ring mx-auto flex size-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600"><CheckCircle2 class="size-9" /></span>
       <p class="mt-4 text-lg font-semibold text-slate-900">{{ formatUGX(result.amount) }} recorded</p>
       <p class="mt-1 text-sm text-slate-600">
-        Added to {{ result.name }}'s rent as {{ method === 'cash' ? 'cash' : 'mobile money' }}<template v-if="result.paidTo">. Their time now runs to {{ formatDate(result.paidTo) }}</template>.
+        Added to {{ result.name }}'s rent as {{ METHODS[method].word }}<template v-if="result.paidTo">. Their time now runs to {{ formatDate(result.paidTo) }}</template>.
         <template v-if="result.phone"> A notification is on its way to {{ result.name }}.</template>
       </p>
       <button class="btn-primary mt-6 h-11 w-full" @click="open = false">Done</button>
@@ -256,6 +271,7 @@ async function save() {
 .kind-card:disabled { opacity: 0.5; cursor: not-allowed; }
 .kind-cash { background: linear-gradient(135deg, #14b8a6 0%, #0f766e 55%, #0a3b38 100%); box-shadow: 0 14px 28px -16px rgb(15 118 110 / 0.9); }
 .kind-momo { background: linear-gradient(135deg, #f59e0b 0%, #d97706 45%, #9a3412 100%); box-shadow: 0 14px 28px -16px rgb(180 83 9 / 0.9); }
+.kind-bank { background: linear-gradient(135deg, #38bdf8 0%, #0284c7 50%, #0c4a6e 100%); box-shadow: 0 14px 28px -16px rgb(3 105 161 / 0.9); }
 .kind-ico {
   display: flex;
   width: 3rem;

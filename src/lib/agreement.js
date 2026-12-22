@@ -48,6 +48,46 @@ export function currentAgreement(rows) {
   return { files, kind, uploadedAt, leftover: (rows ?? []).filter((a) => !ids.has(a.id)) }
 }
 
+// The agreements in use now, to start a new one from (components/AgreementLibrary.vue): every house's and rental's
+// (database/81) and every current tenant's own (a tenant who moved out: no longer in use). Newest first.
+//   exclude: { tenantId, propertyId, rentalId }: the one being changed (it is not listed)
+//   properties / rentals / tenants: [{ id, name, rentalId? }] / [{ id, name }] / [{ id, name, propertyId }]
+// → [{ key, kind: 'house' | 'rental' | 'tenant', name, where, ag (currentAgreement) }]
+export function agreementsInUse({ tenantAgreements = [], placeAgreements = [], tenants = [], properties = [], rentals = [], exclude = {} } = {}) {
+  const byId = (list) => new Map(list.map((x) => [x.id, x]))
+  const homes = byId(properties)
+  const biz = byId(rentals)
+  const people = byId(tenants)
+  const group = (rows, keyOf) => {
+    const m = new Map()
+    for (const r of rows) {
+      const k = keyOf(r)
+      if (k) m.set(k, [...(m.get(k) ?? []), r])
+    }
+    return m
+  }
+  const out = []
+  for (const [k, rows] of group(placeAgreements, (r) => (r.rentalId ? `rental:${r.rentalId}` : r.propertyId ? `house:${r.propertyId}` : ''))) {
+    const [kind, id] = k.split(':')
+    if ((kind === 'rental' && id === exclude.rentalId) || (kind === 'house' && id === exclude.propertyId)) continue
+    const place = kind === 'rental' ? biz.get(id) : homes.get(id)
+    const ag = currentAgreement(rows)
+    if (!place || !ag.files.length) continue
+    out.push({ key: k, kind, name: place.name || (kind === 'rental' ? 'Rental' : 'House'), where: kind === 'rental' ? 'Every room' : 'Every tenant of this house', ag })
+  }
+  for (const [id, rows] of group(tenantAgreements, (r) => r.tenantId)) {
+    if (id === exclude.tenantId) continue
+    const t = people.get(id)
+    const ag = currentAgreement(rows)
+    if (!t?.propertyId || !ag.files.length) continue
+    const home = homes.get(t.propertyId)
+    const rentalName = home?.rentalId ? biz.get(home.rentalId)?.name : ''
+    const where = [home?.name, rentalName].filter(Boolean).join(' · ')
+    out.push({ key: `tenant:${id}`, kind: 'tenant', name: t.name || 'Tenant', where: where ? `${where} · only for them` : 'Only for them', ag })
+  }
+  return out.sort((a, b) => String(b.ag.uploadedAt ?? '').localeCompare(String(a.ag.uploadedAt ?? '')) || a.key.localeCompare(b.key))
+}
+
 // "5 pages · Photos" · "PDF" · "3 files"
 export function agreementKindText(ag) {
   if (!ag?.files.length) return ''
@@ -65,6 +105,12 @@ export function agreementFileName({ tenantName = '', page = 1, pages = 1, ext = 
   return `Tenancy agreement${who}${part} · ${d}.${ext}`.replace(/[\\/]/g, '-')
 }
 export const extOf = (type) => ({ 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' })[type] ?? 'jpg'
+// The name a downloaded agreement file gets: "Tenancy agreement.pdf" (an older agreement of several files: "Tenancy
+// agreement - page 2.jpg"). a: its row; i: its place; n: how many files the agreement has
+export function agreementSaveName(a, i = 0, n = 1) {
+  const ext = (/\.([a-z0-9]+)$/i.exec(a?.filePath || a?.fileName || '')?.[1] || 'pdf').toLowerCase()
+  return n > 1 ? `Tenancy agreement - ${isPdfFile(a) ? 'part' : 'page'} ${i + 1}.${ext}` : `Tenancy agreement.${ext}`
+}
 
 // A PDF page the shape of the photo on it, its longer side as long as an A4 page (in points): the photo fills it
 const A4_LONG = 841.89

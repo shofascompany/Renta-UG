@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { useRentalStore } from '@/stores/rental'
 import { useAuthStore } from '@/stores/auth'
 import { downloadReceipt, shareReceiptImage, canShareReceiptImage } from '@/lib/receiptImage'
-import { isoDay, addDays, daysBetween, daysFor, RENT_MONTH_DAYS } from '@/utils/rentCycle'
+import { isoDay, addDays, daysBetween, daysFor, monthLength } from '@/utils/rentCycle'
 import { cashRecordOf } from '@/utils/paymentGroups'
 import { formatPeriod } from '@/utils/format'
 import { receiptMethod } from '@/lib/payMethods'
@@ -48,10 +48,12 @@ export function useReceiptDownload() {
     }
   }
 
-  // All payments towards one rent month, oldest first: amount, running total and the days each one bought
+  // All payments towards one rent month, oldest first: amount, running total and the days each one bought.
+  // len: how many days the month is (a calendar month, 28 to 31; one counted before calendar months: 30)
   function instalmentsFor(paymentId) {
     const charge = rental.paymentById(paymentId)
     if (!charge) return null
+    const len = monthLength(charge, rental.tenantById(charge.tenantId))
     const list = (rental.receiptsByPayment.get(paymentId) ?? [])
       .slice()
       .sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)))
@@ -59,9 +61,9 @@ export function useReceiptDownload() {
     let given = 0
     const rows = list.map((r, i) => {
       total += r.amount
-      // Paid in full → the whole 30-day month. (Months that counted under the old 60% rule did so at 60%.)
+      // Paid in full → the whole month. (Months that counted under the old 60% rule did so at 60%.)
       const full = total >= charge.amount || (charge.monthCredited && !charge.creditedDays && total * 10 >= charge.amount * 6)
-      const upTo = full ? RENT_MONTH_DAYS : daysFor(total, charge.amount)
+      const upTo = full ? len : daysFor(total, charge.amount, len)
       const days = Math.max(0, upTo - given)
       given = Math.max(given, upTo)
       return { id: r.id, n: i + 1, at: r.receivedAt, method: r.method, amount: r.amount, days, totalAfter: total, reference: r.reference, note: r.note }
@@ -72,7 +74,8 @@ export function useReceiptDownload() {
       rent: charge.amount,
       paid,
       balance: Math.max(0, charge.amount - paid),
-      days: Math.min(RENT_MONTH_DAYS, given),
+      days: Math.min(len, given),
+      len,
       rows,
     }
   }
@@ -85,10 +88,11 @@ export function useReceiptDownload() {
     if (!tenant?.leaseEnd) return out
     const plans = new Map()
     const periodOf = (r) => rental.paymentById(r.paymentId)?.period ?? ''
-    const daysOf = (r) => {
+    const planOf = (r) => {
       if (!plans.has(r.paymentId)) plans.set(r.paymentId, instalmentsFor(r.paymentId))
-      return plans.get(r.paymentId)?.rows.find((x) => x.id === r.id)?.days ?? 0
+      return plans.get(r.paymentId)
     }
+    const daysOf = (r) => planOf(r)?.rows.find((x) => x.id === r.id)?.days ?? 0
     const list = (rental.receiptsByTenant.get(tenantId) ?? [])
       .slice()
       // One payment covering several months has the same time on each: the earlier rent month comes first
@@ -97,10 +101,11 @@ export function useReceiptDownload() {
     for (let i = list.length - 1; i >= 0; i--) {
       const days = daysOf(list[i])
       const from = isoDay(addDays(new Date(`${end}T12:00:00`), -days))
-      // A top-up runs on from the time before it: it starts the day after that time ended, and its 30 days end on
-      // the day the rent ends (the date the dashboard shows). The first payment starts on its own day.
+      // A top-up runs on from the time before it: it starts the day after that time ended, and its days end on the
+      // day the rent ends (the date the dashboard shows). The first payment starts on its own day.
       const first = i === 0
-      out.set(list[i].id, { from, to: end, days, first, start: first ? from : nextDay(from) })
+      // len: how many days its rent month is (all its days → "1 month", partsText)
+      out.set(list[i].id, { from, to: end, days, len: planOf(list[i])?.len ?? 0, first, start: first ? from : nextDay(from) })
       end = from
     }
     return out
@@ -118,6 +123,7 @@ export function useReceiptDownload() {
       first: earliest.first,
       to: parts.map((p) => p.to).sort().at(-1),
       days: parts.reduce((s, p) => s + p.days, 0),
+      parts: parts.map((p) => ({ days: p.days, len: p.len })), // one per rent month
     }
   }
 

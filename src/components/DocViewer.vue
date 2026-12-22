@@ -1,8 +1,9 @@
 <script setup>
 import { computed, markRaw, nextTick, onBeforeUnmount, reactive, ref, shallowReactive, watch } from 'vue'
-import { X, ZoomIn, ZoomOut, FileText, EllipsisVertical } from '@lucide/vue'
+import { X, ZoomIn, ZoomOut, FileText, EllipsisVertical, Download, Loader2 } from '@lucide/vue'
 import { holdPage } from '@/lib/pageScroll'
 import { openPdf } from '@/lib/pdfjs'
+import { saveFile } from '@/lib/saveFile'
 import { useAnchoredMenu } from '@/composables/useAnchoredMenu'
 import DocPages from '@/components/DocPages.vue'
 
@@ -10,11 +11,14 @@ import DocPages from '@/components/DocPages.vue'
 // about to be uploaded): nothing opens in the browser or leaves the app. Every page on its own, one per screen:
 // scrolling moves to the next page, pinching zooms in and out, and the page number shows at the side while
 // scrolling (components/DocPages.vue). A PDF is its pages; a photo is one page; several files follow one another.
-//   items: [{ name, kind: 'image' | 'pdf', url?, load?: () => Promise<url | null> }]   (load: a private link, asked
-//          for when the file is opened)
+//   items: [{ name, kind: 'image' | 'pdf', url?, load?: () => Promise<url | null>, saveAs? }]   (load: a private link,
+//          asked for when the file is opened; saveAs: the file's name when it is downloaded)
 //   start: the file shown first
 //   actions: [{ key, label, icon?, tone? (classes for the icon's disc), danger?, run }]: a ⋮ menu next to the zoom
 //            buttons (the landlord's tenancy agreement: Change, Delete). None: no ⋮.
+//   downloadable: a download icon at the top (the landlord's tenancy agreement): the file on screen is saved to the
+//            device, named item.saveAs (or its name)
+//   primary: { label, run }: one big button at the bottom ("Use this agreement"); it closes the viewer, then runs
 // Colours are literal: the viewer is dark in light and dark mode alike.
 const open = defineModel({ type: Boolean, default: false })
 const props = defineProps({
@@ -22,6 +26,8 @@ const props = defineProps({
   start: { type: Number, default: 0 },
   title: { type: String, default: '' },
   actions: { type: Array, default: () => [] },
+  downloadable: Boolean,
+  primary: { type: Object, default: null },
 })
 
 // ── The ⋮ menu: while it is open, the keys are its own (Escape closes only it; the arrows move in it) ──
@@ -132,6 +138,38 @@ const allShown = computed(() => pages.value.every((p) => p.kind === 'pdf' || p.k
 const counter = computed(() => (allShown.value && pages.value.length > 1 ? `Page ${page.value + 1} of ${pages.value.length}` : ''))
 const canZoom = computed(() => onPage.value?.kind === 'pdf' || onPage.value?.kind === 'image')
 
+// ── Download (the icon at the top): the file on screen, saved to the device ──
+const saving = ref(false)
+const saveError = ref('')
+let saveTimer = null
+async function download() {
+  if (saving.value) return
+  const i = onPage.value?.item ?? startItem.value
+  const it = props.items[i]
+  if (!it) return
+  saving.value = true
+  saveError.value = ''
+  clearTimeout(saveTimer)
+  try {
+    const url = await fetchLink(i)
+    if (!url) throw new Error('no link')
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('not saved')
+    await saveFile(await res.blob(), it.saveAs || it.name || 'Document')
+  } catch {
+    saveError.value = "It couldn't be downloaded. Check your internet and try again."
+    saveTimer = setTimeout(() => (saveError.value = ''), 5000)
+  } finally {
+    saving.value = false
+  }
+}
+// The big button at the bottom: the viewer closes first, so what it opens shows over the page
+function runPrimary() {
+  const p = props.primary
+  open.value = false
+  p?.run?.()
+}
+
 // While open: Escape closes this only (not a sheet behind it); the arrow keys turn the pages, + / − zoom; the page
 // behind holds still
 function onKey(e) {
@@ -187,6 +225,7 @@ watch(
       hold()
     } else {
       menuOpen.value = false
+      saveError.value = ''
       release()
     }
   },
@@ -204,6 +243,7 @@ watch(
   },
 )
 onBeforeUnmount(() => {
+  clearTimeout(saveTimer)
   release()
   letGo()
 })
@@ -217,9 +257,22 @@ onBeforeUnmount(() => {
           <button type="button" class="dv-btn" aria-label="Close" data-doc-viewer-close @click="open = false"><X class="size-5" /></button>
           <div class="min-w-0 flex-1">
             <p class="truncate text-[15px] font-semibold">{{ title || items[onPage?.item ?? 0]?.name }}</p>
-            <p v-if="counter" class="truncate text-xs text-white/65" data-doc-viewer-counter>{{ counter }}</p>
+            <p v-if="saveError" class="truncate text-xs text-rose-300" role="alert" data-doc-viewer-save-error>{{ saveError }}</p>
+            <p v-else-if="counter" class="truncate text-xs text-white/65" data-doc-viewer-counter>{{ counter }}</p>
           </div>
           <div class="flex items-center gap-1.5">
+            <button
+              v-if="downloadable && items.length"
+              type="button"
+              class="dv-btn"
+              :aria-label="saving ? 'Downloading' : 'Download'"
+              title="Download"
+              :aria-busy="saving ? 'true' : undefined"
+              data-doc-download
+              @click="download"
+            >
+              <Loader2 v-if="saving" class="size-[1.15rem] animate-spin" /><Download v-else class="size-[1.15rem]" />
+            </button>
             <button type="button" class="dv-btn" aria-label="Zoom out" :disabled="zoom <= 1" data-doc-zoom-out @click="pagesView?.zoomStep(-1)"><ZoomOut class="size-[1.15rem]" /></button>
             <button type="button" class="dv-btn" aria-label="Zoom in" :disabled="!canZoom || zoom >= 4" data-doc-zoom-in @click="pagesView?.zoomStep(1)"><ZoomIn class="size-[1.15rem]" /></button>
             <span v-if="actions.length" ref="menuAnchor" class="inline-flex">
@@ -274,6 +327,9 @@ onBeforeUnmount(() => {
           />
           <div v-else class="dv-state"><FileText class="size-9 opacity-80" /><p>Nothing to show.</p></div>
         </main>
+        <footer v-if="primary" class="dv-foot">
+          <button type="button" class="dv-primary" data-doc-primary @click="runPrimary">{{ primary.label }}</button>
+        </footer>
       </div>
     </Transition>
   </Teleport>
@@ -288,6 +344,17 @@ onBeforeUnmount(() => {
 .dv-btn-on { background: rgb(255 255 255 / 0.22); }
 .dv-btn:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
 .dv-body { position: relative; min-height: 0; flex: 1 1 auto; margin-bottom: env(safe-area-inset-bottom, 0px); }
+.dv-body:has(+ .dv-foot) { margin-bottom: 0; } /* the button at the bottom keeps clear of the phone's edge itself */
+/* The big button at the bottom ("Use this agreement") */
+.dv-foot { flex: none; display: flex; justify-content: center; padding: 0.6rem 1rem max(0.9rem, env(safe-area-inset-bottom)); background: rgb(255 255 255 / 0.04); box-shadow: 0 -1px 0 rgb(255 255 255 / 0.08); }
+.dv-primary {
+  width: 100%; max-width: 28rem; height: 3.1rem; border-radius: 1rem; font-size: 0.95rem; font-weight: 600; color: #fff;
+  background: linear-gradient(140deg, #14b8a6, #0f766e); box-shadow: 0 12px 26px -14px rgb(20 184 166 / 0.9), inset 0 0 0 1px rgb(255 255 255 / 0.18);
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+.dv-primary:hover { filter: brightness(1.08); }
+.dv-primary:active { transform: scale(0.98); }
+.dv-primary:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
 .dv-state { display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 1.5rem; text-align: center; }
 .dv-enter-active, .dv-leave-active { transition: opacity 0.22s ease; }
 .dv-enter-from, .dv-leave-to { opacity: 0; }

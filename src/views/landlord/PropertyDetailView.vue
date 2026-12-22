@@ -6,7 +6,7 @@ import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
 import PayStatus from '@/components/PayStatus.vue'
 import {
   ArrowLeft, Phone, Mail, UserX, Smartphone, CheckCircle2, KeyRound, Banknote,
-  LogOut, Trash2, UserCog, ArrowDownLeft, Clock, AlertCircle, Pencil, ChevronRight, UserRoundPlus, QrCode,
+  LogOut, Trash2, UserCog, ArrowDownLeft, Clock, AlertCircle, Pencil, ChevronRight, UserRoundPlus, QrCode, History,
 } from '@lucide/vue'
 import { formatRoomCode } from '@/lib/roomCode'
 import BaseModal from '@/components/BaseModal.vue'
@@ -19,6 +19,7 @@ import { useRentalStore } from '@/stores/rental'
 import { formatUGX, formatDate, formatPeriod, timeLeft } from '@/utils/format'
 import { rentDaysLeft } from '@/lib/now'
 import EmptyState from '@/components/EmptyState.vue'
+import AgreementsPanel from '@/components/AgreementsPanel.vue'
 import { askConfirm } from '@/composables/useConfirm'
 
 
@@ -117,17 +118,24 @@ const collected = computed(() => payments.value.reduce((s, p) => s + p.amountPai
 const initials = (name) => (name ?? '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
 
 // ── Add a tenant to this house ──
+// First a card: does the tenant have a smartphone? Then the usual form for that kind of tenant, with this house /
+// room already chosen (only here: other pages open the form straight away). Someone who rented from you before can
+// be moved back in from the same card.
 const pickOpen = ref(false)
+const pickStep = ref('kind') // kind | returning
 const formOpen = ref(false)
+const formManaged = ref(false) // the form for a tenant without a smartphone
 const pickError = ref('')
 const movingIn = ref('')
 // People who rented from you before and aren't renting anywhere now
 const returning = computed(() => rental.tenantRecords.filter((r) => r.status === 'former'))
 function openPick() {
   pickError.value = ''
+  pickStep.value = 'kind'
   pickOpen.value = true
 }
-function newTenant() {
+function newTenant(managed) {
+  formManaged.value = managed
   pickOpen.value = false
   formOpen.value = true
 }
@@ -194,7 +202,7 @@ function onTenantSaved(t) {
                 <dt class="text-slate-500">Email</dt>
                 <dd class="min-w-0"><a :href="`mailto:${tenant.email}`" class="flex items-center gap-1.5 truncate font-medium text-slate-900 hover:text-brand-700"><Mail class="size-3.5 shrink-0" /> <span class="truncate">{{ tenant.email }}</span></a></dd>
               </div>
-              <div class="flex justify-between gap-3 px-5 py-3"><dt class="text-slate-500">Rental time</dt><dd class="text-right"><p class="font-medium text-slate-900">{{ timeLeft(rentDaysLeft(tenant)) }}</p><p v-if="tenant.leaseEnd" class="text-xs text-slate-500">{{ formatDate(tenant.leaseStart) }} – {{ formatDate(tenant.leaseEnd) }}</p></dd></div>
+              <div class="flex justify-between gap-3 px-5 py-3"><dt class="text-slate-500">Rental time</dt><dd class="text-right"><p class="font-medium text-slate-900">{{ timeLeft(rentDaysLeft(tenant), tenant.leaseEnd) }}</p><p v-if="tenant.leaseEnd" class="text-xs text-slate-500">{{ formatDate(tenant.leaseStart) }} – {{ formatDate(tenant.leaseEnd) }}</p></dd></div>
               <div class="flex justify-between gap-3 px-5 py-3"><dt class="text-slate-500">Rent</dt><dd class="text-right"><PayStatus :tenant-id="tenant.id" /><p class="mt-0.5 text-xs text-slate-500">{{ rental.payStateFor(tenant.id)?.detail }}</p></dd></div>
               <div class="flex justify-between gap-3 px-5 py-3"><dt class="text-slate-500">To pay</dt><dd class="font-semibold" :class="rental.payStateFor(tenant.id)?.owed ? 'text-red-600' : 'text-emerald-700'">{{ formatUGX(rental.payStateFor(tenant.id)?.owed ?? balance) }}</dd></div>
             </dl>
@@ -261,6 +269,11 @@ function onTenantSaved(t) {
             </div>
           </div>
 
+          <!-- The tenancy agreement of the whole property: every tenant living here sees it (a room: its rental's, for
+               every room in it). A tenant's own agreement, on their page, takes its place for them. -->
+          <AgreementsPanel v-if="parent" :rental-id="parent.id" editable class="mt-6" />
+          <AgreementsPanel v-else :property-id="property.id" editable class="mt-6" />
+
           <button type="button" class="danger-link mt-3" @click="removeProperty">
             <Trash2 class="size-3.5" /> Delete this {{ parent ? 'room' : 'house' }}
           </button>
@@ -301,11 +314,43 @@ function onTenantSaved(t) {
       <!-- Outside the v-if: it stays open to say the room is vacant once the tenant has left -->
       <EndTenancyModal v-model="endOpen" :tenant="tenant" @record="recordPay" />
 
-      <!-- Add a tenant to THIS house: someone from Records, or a new tenant. You stay on this page. -->
+      <!-- Add a tenant to THIS house: first, with a smartphone or without; then the form for that tenant. Or move
+           someone from Records back in. You stay on this page. -->
       <BaseModal v-model="pickOpen" center width="max-w-md" :title="`Add a tenant · ${property.name}`">
-        <div class="space-y-4">
+        <!-- 1. With a smartphone, or without -->
+        <div v-if="pickStep === 'kind'" class="space-y-3" data-add-kind>
+          <p class="text-sm text-slate-500">Does the tenant have a smartphone?</p>
+          <button type="button" class="kind-card kind-phone" data-add-kind-choice="phone" @click="newTenant(false)">
+            <span class="kind-ico"><Smartphone class="size-6" /></span>
+            <span class="min-w-0 flex-1 text-left">
+              <span class="block text-base font-semibold">With a smartphone</span>
+              <span class="block text-xs opacity-80">They join with a connection code and use the app</span>
+            </span>
+            <ChevronRight class="size-5 shrink-0 opacity-70" />
+          </button>
+          <button type="button" class="kind-card kind-managed" data-add-kind-choice="managed" @click="newTenant(true)">
+            <span class="kind-ico"><UserCog class="size-6" /></span>
+            <span class="min-w-0 flex-1 text-left">
+              <span class="block text-base font-semibold">Without a smartphone</span>
+              <span class="block text-xs opacity-80">You manage them and record their payments</span>
+            </span>
+            <ChevronRight class="size-5 shrink-0 opacity-70" />
+          </button>
+          <button v-if="returning.length" type="button" class="back-in" data-add-returning @click="pickError = ''; pickStep = 'returning'">
+            <History class="size-4 shrink-0 text-slate-500" />
+            <span class="min-w-0 flex-1 text-left">Rented from you before? Move them back in</span>
+            <span class="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 tabular-nums">{{ returning.length }}</span>
+            <ChevronRight class="size-4 shrink-0 text-slate-400" />
+          </button>
+        </div>
+
+        <!-- 2. Someone who rented from you before -->
+        <div v-else class="space-y-4">
+          <button type="button" class="-mt-1 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800" @click="pickStep = 'kind'">
+            <ArrowLeft class="size-4" /> Back
+          </button>
           <template v-if="returning.length">
-            <p class="text-sm text-slate-500">Move someone back in, or add a new tenant.</p>
+            <p class="text-sm text-slate-500">Move someone back in to {{ property.name }}.</p>
             <ul class="max-h-[50dvh] space-y-2 overflow-y-auto overscroll-contain pr-0.5">
               <li v-for="r in returning" :key="r.personId" class="person-card flex items-center gap-3 rounded-2xl p-3">
                 <span class="person-avatar">{{ initials(r.name) }}</span>
@@ -320,16 +365,11 @@ function onTenantSaved(t) {
               </li>
             </ul>
           </template>
-          <div v-else class="flex flex-col items-center rounded-2xl bg-slate-50 px-5 py-8 text-center">
-            <span class="icon-disc disc-slate size-12 rounded-full"><UserX class="size-6" /></span>
-            <p class="mt-3 font-semibold text-slate-900">No tenants to add yet</p>
-            <p class="mt-1 text-sm text-slate-500">Add a new tenant for {{ property.name }}.</p>
-          </div>
+          <p v-else class="rounded-2xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">No one to move back in.</p>
           <p v-if="pickError" class="form-error" role="alert">{{ pickError }}</p>
-          <button type="button" class="btn-primary h-12 w-full rounded-2xl" @click="newTenant"><UserRoundPlus class="size-5" /> Add a new tenant</button>
         </div>
       </BaseModal>
-      <TenantFormModal v-model="formOpen" :property-id="id" @saved="onTenantSaved" />
+      <TenantFormModal v-model="formOpen" :property-id="id" :managed="formManaged" @saved="onTenantSaved" />
       <BaseModal v-model="editOpen" :title="parent ? 'Edit room' : 'Edit house'" width="max-w-md">
         <form class="space-y-4" @submit.prevent="saveEdit">
           <div>
@@ -384,6 +424,47 @@ function onTenantSaved(t) {
 
 <style scoped>
 .person-card { background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); }
+/* Add a tenant: with a smartphone, or without (the same cards as Record a payment) */
+.kind-card {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.9rem;
+  border-radius: 1.25rem;
+  padding: 1rem;
+  color: #fff;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.kind-card:hover { transform: translateY(-2px); }
+.kind-card:active { transform: scale(0.98); }
+.kind-phone { background: linear-gradient(135deg, #14b8a6 0%, #0f766e 55%, #0a3b38 100%); box-shadow: 0 14px 28px -16px rgb(15 118 110 / 0.9); }
+.kind-managed { background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 50%, #4c1d95 100%); box-shadow: 0 14px 28px -16px rgb(109 40 217 / 0.9); }
+.kind-ico {
+  display: flex;
+  width: 3rem;
+  height: 3rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.95rem;
+  background: rgb(var(--glass) / 0.18);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+.back-in {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  border-radius: 1rem;
+  padding: 0.8rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-slate-700);
+  background: var(--color-slate-50);
+  box-shadow: inset 0 0 0 1px var(--color-slate-200);
+  transition: background-color 0.15s ease;
+}
+.back-in:hover { background: var(--color-slate-100); }
 .person-avatar {
   display: flex;
   width: 2.75rem;

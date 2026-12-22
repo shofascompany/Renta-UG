@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   CheckCircle2, Banknote, X, Search, FileDown, EllipsisVertical, CalendarDays, Check, ChevronDown, ChevronLeft,
-  AlertCircle, Clock, CircleCheck, History, HandCoins, ChevronRight, Smartphone, TrendingDown, Wallet,
+  AlertCircle, Clock, CircleCheck, History, HandCoins, ChevronRight, TrendingDown, Wallet,
   ArrowUpDown, ArrowDownAZ, ArrowUpZA, CalendarClock, ImageDown, Loader2,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
@@ -184,7 +184,11 @@ const cashOpen = computed(() => cashFor.value !== null)
 const pendingCash = computed(() => rental.pendingCash)
 const cashHistoryOpen = ref(false)
 const numbersOpen = ref(false)
-const payAccounts = computed(() => rental.payAccountsOf())
+// Where tenants pay the landlord: "MTN · Airtel · Stanbic Bank" (mobile money numbers first, then bank accounts)
+const receiveOn = computed(() => [
+  ...rental.payAccountsOf().map((x) => NETWORKS[x.network]?.short ?? x.network),
+  ...rental.bankAccountsOf().map((b) => b.bankName || 'Bank'),
+])
 const cashHistory = computed(() => [...rental.cash_payments].sort((x, y) => y.createdAt.localeCompare(x.createdAt)))
 
 const statusText = { paid: 'Paid', pending: 'Due', overdue: 'Overdue' }
@@ -288,25 +292,25 @@ async function downloadOnce(p) {
           <span class="pay-ico bg-teal-600 text-white"><HandCoins class="size-[1.15rem]" /></span>
           <span class="min-w-0 flex-1 text-left">
             <span class="block truncate text-sm font-semibold">Record payment</span>
-            <span class="block truncate text-[11px] font-medium text-[#5b7a77]">Cash or mobile money received</span>
+            <span class="block truncate text-[11px] font-medium text-[#5b7a77]">Cash, mobile money or bank received</span>
           </span>
           <ChevronRight class="size-4 shrink-0 text-[#5b7a77]" />
         </button>
-        <button type="button" class="pay-action pay-action-glass w-full" data-tour="pay-numbers" @click="numbersOpen = true">
-          <span class="pay-ico bg-white/15 text-white"><Smartphone class="size-[1.15rem]" /></span>
+        <button type="button" class="pay-action pay-action-glass w-full" data-tour="pay-numbers" data-pay-accounts @click="numbersOpen = true">
+          <span class="pay-ico bg-white/15 text-white"><Wallet class="size-[1.15rem]" /></span>
           <span class="min-w-0 flex-1 text-left">
-            <span class="block truncate text-sm font-semibold">Mobile money numbers</span>
-            <span class="block truncate text-[11px] font-medium text-white/70">{{ payAccounts.length ? payAccounts.map((a) => NETWORKS[a.network].short).join(' · ') : 'Add where tenants send rent' }}</span>
+            <span class="block truncate text-sm font-semibold">Mobile money &amp; bank</span>
+            <span class="block truncate text-[11px] font-medium text-white/70">{{ receiveOn.length ? receiveOn.join(' · ') : 'Add your numbers and bank accounts' }}</span>
           </span>
           <ChevronRight class="size-4 shrink-0 text-white/70" />
         </button>
       </div>
     </section>
 
-    <!-- No receiving number yet: tenants can't pay by mobile money -->
-    <button v-if="!payAccounts.length" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-left" @click="numbersOpen = true">
-      <span class="icon-tile tile-amber size-10"><Smartphone class="size-5" /></span>
-      <span class="min-w-0 flex-1 text-sm text-amber-900"><strong>Add your mobile money number.</strong> Tenants with the app can then pay you with MTN or Airtel Mobile Money.</span>
+    <!-- Nowhere to receive money yet: tenants with the app can't pay by mobile money or bank -->
+    <button v-if="!receiveOn.length" type="button" class="flex w-full items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-left" @click="numbersOpen = true">
+      <span class="icon-tile tile-amber size-10"><Wallet class="size-5" /></span>
+      <span class="min-w-0 flex-1 text-sm text-amber-900"><strong>Add your mobile money number or bank account.</strong> Tenants with the app can then pay you with MTN, Airtel or into your bank.</span>
       <ChevronRight class="size-4 shrink-0 text-amber-700" />
     </button>
     <div v-if="flash" class="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
@@ -382,7 +386,7 @@ async function downloadOnce(p) {
               </button>
               <button type="button" class="menu-item" @click="cashHistoryOpen = true; close()">
                 <span class="menu-ico bg-amber-50 text-amber-700"><History class="size-4" /></span>
-                <span class="flex-1 text-left">Payment history<span class="menu-sub">Cash and mobile money</span></span>
+                <span class="flex-1 text-left">Payment history<span class="menu-sub">Cash, mobile money and bank</span></span>
               </button>
               <RouterLink to="/landlord/revenue" class="menu-item" @click="close()">
                 <span class="menu-ico bg-sky-50 text-sky-700"><Banknote class="size-4" /></span>

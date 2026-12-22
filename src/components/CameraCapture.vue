@@ -9,7 +9,8 @@ import { HD_WIDTH, HD_HEIGHT, enhancePixels, frameInPicture, sameInPhoto } from 
 // portrait JPEG (1440 × 1920) with the writing made clear (lib/docEnhance.js), handed over as a file ('photo'). It works
 // the same in phone browsers, on computers and in the installed app. Unlike <input capture> (which computers and some
 // phone browsers ignore, opening the files instead), it never opens the phone's storage.
-// No words while it works: Close at the top left, Switch camera at the top right (when there are two), the round
+// No words while it works: Close at the top left, Switch camera at the top right (when there are two; the library icon,
+// when asked for, at the far right), the round
 // button in the middle at the bottom, the phone's photos at the bottom right ('gallery', an icon). The title and the
 // hint are read out to screen readers only.
 // No camera, or the camera is blocked: it says so (in words: what to do), with "Try again", and the other ways: on
@@ -23,6 +24,8 @@ import { HD_WIDTH, HD_HEIGHT, enhancePixels, frameInPicture, sameInPhoto } from 
 //           taken here. count includes each photo from the moment it is handed over ('photo': counted there and
 //           then, while it is still being read), and drops again if it is not used.
 // notice: a message about the last photo (it was not used, and why), shown until the next photo is taken.
+// library: a library icon at the top right (libraryLabel: what it opens, for screen readers): the camera closes and
+//          'library' is sent (the tenancy agreement: the agreements already uploaded, to start from one of them).
 // Colours are literal (not the theme tokens): the camera view is dark in light and dark mode alike.
 const open = defineModel({ type: Boolean, default: false })
 const props = defineProps({
@@ -33,8 +36,10 @@ const props = defineProps({
   count: { type: Number, default: 0 },
   thumbs: { type: Array, default: null },
   notice: { type: String, default: '' },
+  library: Boolean,
+  libraryLabel: { type: String, default: 'Library' },
 })
-const emit = defineEmits(['photo', 'gallery', 'camera-app'])
+const emit = defineEmits(['photo', 'gallery', 'camera-app', 'library'])
 
 const card = ref(null)
 const video = ref(null)
@@ -464,14 +469,24 @@ onBeforeUnmount(() => {
         <div class="shade shade-bottom" aria-hidden="true" />
 
         <div class="layout">
-          <!-- Close on the left, the other camera on the right: icons only -->
+          <!-- Close on the left; on the right the other camera and (library) the library, at the far right: icons only -->
           <header class="head">
             <button type="button" class="round" aria-label="Close the camera" data-camera-close @click="open = false"><X class="size-5" /></button>
-            <Transition name="pop">
-              <button v-if="camera === 'on' && canSwitch" type="button" class="round" aria-label="Switch camera" :disabled="shooting" data-camera-switch @click="switchCamera">
-                <SwitchCamera class="size-5" />
+            <div class="head-r">
+              <Transition name="pop">
+                <button v-if="camera === 'on' && canSwitch" type="button" class="round" aria-label="Switch camera" :disabled="shooting" data-camera-switch @click="switchCamera">
+                  <SwitchCamera class="size-5" />
+                </button>
+              </Transition>
+              <button v-if="library" type="button" class="round lib" :aria-label="libraryLabel" :title="libraryLabel" :disabled="shooting" data-camera-library @click="other('library')">
+                <!-- A library: two books standing and one leaning -->
+                <svg viewBox="0 0 24 24" class="size-[1.3rem]" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+                  <path d="M5 4v16" />
+                  <path d="M10 4v16" />
+                  <path d="m14.6 4.6 5.1 14.8" />
+                </svg>
               </button>
-            </Transition>
+            </div>
           </header>
 
           <div class="stage">
@@ -615,6 +630,10 @@ onBeforeUnmount(() => {
   padding: max(0.5rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
 }
 .head { position: relative; z-index: 3; display: flex; flex: none; align-items: center; justify-content: space-between; height: 3.5rem; }
+.head-r { display: flex; align-items: center; gap: 0.6rem; }
+/* The library: the same glass, a touch brighter, so it reads as a place to go */
+.lib { background: linear-gradient(150deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.08)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3), 0 6px 18px rgb(0 0 0 / 0.35); }
+.lib:hover { background: linear-gradient(150deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.12)); }
 
 /* Round glass buttons (Close, Switch camera, the phone's photos) */
 .round {

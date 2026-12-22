@@ -88,7 +88,7 @@ export function tourSteps(role) {
       { to: '/landlord/properties', target: ['add-property'], title: 'Add your properties', text: 'Add a house, or a rental with its rooms, and the monthly rent of each.' },
       { to: '/landlord/tenants', target: ['add-tenant'], title: 'Add your tenants', text: 'Put a tenant in a house or room, then give them their connection code. They enter it once to link their account.' },
       { to: '/landlord/payments', target: ['pay-numbers'], title: 'Where tenants pay you', text: 'Add your MTN and Airtel numbers and your bank accounts. Tenants see them when they pay.' },
-      { to: '/landlord/payments', target: ['record-payment'], title: 'Record a payment', text: 'Received cash? Record it here. Payments tenants send in the app also wait here for you to confirm.' },
+      { to: '/landlord/payments', target: ['record-payment'], title: 'Record a payment', text: 'Received cash, mobile money or a bank payment? Record it here, for any tenant. Payments tenants send in the app also wait here for you to confirm.' },
       { target: ['quick-send', 'nav-notifications'], title: 'Send a notice', text: 'Write to one tenant or to all of them. They get it in the app at once.' },
       { target: ['bell', 'nav-inbox'], title: 'Your inbox', text: 'Messages from Renta UG about your account and your subscription.' },
       { target: ['menu'], title: 'Every page', text: 'Tap the Renta UG logo to open the menu: reports, records, requests to leave and more.' },

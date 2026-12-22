@@ -70,7 +70,9 @@ grant execute on function public.admin_save_billing_settings(bigint, bigint, big
 -- ── 2. Bank: the landlord's account ──
 alter table public.landlord_pay_accounts add column if not exists bank_name text;
 alter table public.landlord_pay_accounts drop constraint if exists landlord_pay_accounts_network_check;
-alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check check (network in ('mtn', 'airtel', 'bank'));
+-- (every bank place of 69 and 83 is allowed, so running this again keeps the accounts landlords added since)
+alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_network_check
+  check (network in ('mtn', 'airtel', 'bank', 'bank2', 'bank3', 'bank4'));
 alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_phone_length;
 alter table public.landlord_pay_accounts add constraint pay_accounts_phone_length check (char_length(phone) between 5 and 34) not valid;
 alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_bank_name;

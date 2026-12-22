@@ -60,7 +60,7 @@ const last = computed(() => {
   const r = receipts.value[0]
   if (!r) return null
   const w = windows.value.get(r.id)
-  return { paidAt: r.receivedAt, days: w?.days ?? 0, ends: w?.to ?? t.value?.leaseEnd ?? null }
+  return { paidAt: r.receivedAt, days: w?.days ?? 0, parts: w ? [w] : null, ends: w?.to ?? t.value?.leaseEnd ?? null }
 })
 
 // Recent months: the same three facts for each rent month
@@ -72,6 +72,7 @@ const history = computed(() =>
       p,
       paidAt: rs[0]?.receivedAt ?? null, // receipts are newest first
       days: ws.reduce((s, w) => s + w.days, 0),
+      len: ws[0]?.len ?? 0, // how many days the month is: all of them paid → "1 month"
       ends: ws.map((w) => w.to).sort().at(-1) ?? null,
     }
   }),
@@ -200,14 +201,14 @@ async function giveAccess() {
             <div class="flex items-center gap-3 px-5 py-3.5">
               <span class="icon-disc disc-sky size-9"><Timer class="size-4" /></span>
               <dt class="flex-1 text-slate-500">Rental time</dt>
-              <dd class="text-right font-medium text-slate-900">{{ rentalTime(last.days) }}</dd>
+              <dd class="text-right font-medium text-slate-900">{{ rentalTime(last.days, last.parts) }}</dd>
             </div>
             <div class="flex items-center gap-3 px-5 py-3.5">
               <span class="icon-disc size-9" :class="left !== null && left <= 7 ? 'disc-amber' : 'disc-slate'"><CalendarX class="size-4" /></span>
               <dt class="flex-1 text-slate-500">Rent ends</dt>
               <dd class="text-right">
                 <p class="font-medium text-slate-900">{{ last.ends ? formatDate(last.ends) : '—' }}</p>
-                <p v-if="left !== null" class="text-xs text-slate-500">{{ timeLeft(left) }}</p>
+                <p v-if="left !== null" class="text-xs text-slate-500">{{ timeLeft(left, t.leaseEnd) }}</p>
               </dd>
             </div>
           </dl>
@@ -271,7 +272,7 @@ async function giveAccess() {
               </span>
             </div>
             <p v-if="h.paidAt" class="mt-1 text-xs leading-relaxed text-slate-500">
-              Paid {{ when(h.paidAt) }} · {{ rentalTime(h.days) }}<template v-if="h.ends"> · ends {{ formatDate(h.ends) }}</template>
+              Paid {{ when(h.paidAt) }} · {{ rentalTime(h.days, [h]) }}<template v-if="h.ends"> · ends {{ formatDate(h.ends) }}</template>
             </p>
             <p v-else class="mt-1 text-xs text-slate-400">Not paid yet</p>
           </li>
@@ -291,7 +292,7 @@ async function giveAccess() {
               <div class="min-w-0">
                 <p class="text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(r.amount) }}</p>
                 <p class="mt-0.5 truncate text-xs text-slate-500">{{ when(r.receivedAt) }} · {{ r.method }}</p>
-                <p v-if="windows.get(r.id)?.days" class="mt-0.5 text-xs text-slate-500">{{ rentalTime(windows.get(r.id).days) }} · ends {{ formatDate(windows.get(r.id).to) }}</p>
+                <p v-if="windows.get(r.id)?.days" class="mt-0.5 text-xs text-slate-500">{{ rentalTime(windows.get(r.id).days, [windows.get(r.id)]) }} · ends {{ formatDate(windows.get(r.id).to) }}</p>
                 <p v-if="r.note" class="mt-0.5 truncate text-xs text-slate-400">{{ r.note }}</p>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">

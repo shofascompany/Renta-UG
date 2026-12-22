@@ -1,13 +1,13 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { CheckCircle2, Trash2, Pencil, Plus, Smartphone, Landmark } from '@lucide/vue'
-import { useRentalStore } from '@/stores/rental'
+import { useRentalStore, BANK_SLOTS } from '@/stores/rental'
 import { NETWORKS, NETWORK_IDS, prettyPhone, validUgPhone, sendSteps } from '@/lib/networks'
 import BaseModal from './BaseModal.vue'
 import { askConfirm } from '@/composables/useConfirm'
 
-// Landlord: the numbers they receive rent on (one per network) and the name the network shows.
-// Tenants see these when they pay, with steps written automatically for each network.
+// Landlord (Payments → Mobile money & bank): the numbers they receive rent on (one per network) and the name the
+// network shows, then up to four bank accounts. Tenants see these when they pay, with steps written for each network.
 const open = defineModel({ type: Boolean, default: false })
 const rental = useRentalStore()
 
@@ -60,12 +60,14 @@ async function remove(a) {
     action: () => rental.deletePayAccount(a.id),
   })
 }
-// ── Bank accounts: optional, up to two ('bank' is always the first, 'bank2' the second; database/69) ──
+// ── Bank accounts: optional, up to four ('bank', 'bank2', 'bank3', 'bank4', filled in that order; database/69, 83) ──
 const banks = computed(() => rental.bankAccountsOf())
-// The rows shown: each saved account, then one empty slot while fewer than two are added
+const BANK_TITLES = ['Bank account', 'Second bank account', 'Third bank account', 'Fourth bank account']
+// The rows shown: each saved account (edited in its own place), then the first free place while fewer than four
 const bankRows = computed(() => {
-  const rows = banks.value.map((b, i) => ({ slot: i ? 'bank2' : 'bank', account: b }))
-  if (rows.length < 2) rows.push({ slot: rows.length ? 'bank2' : 'bank', account: null })
+  const rows = banks.value.map((b) => ({ slot: b.network, account: b }))
+  const free = BANK_SLOTS.find((s) => !banks.value.some((b) => b.network === s))
+  if (free) rows.push({ slot: free, account: null })
   return rows
 })
 const bankForm = reactive({ bankName: '', accountName: '', number: '' })
@@ -93,10 +95,10 @@ async function saveBank() {
   }
 }
 async function removeBank(account) {
-  const last = banks.value.length === 1
+  const others = banks.value.length - 1
   await askConfirm({
     title: 'Remove this bank account?',
-    text: last ? 'Tenants will no longer be able to pay by bank.' : 'Tenants will still see your other bank account.',
+    text: !others ? 'Tenants will no longer be able to pay by bank.' : `Tenants will still see your other bank account${others === 1 ? '' : 's'}.`,
     note: `${account.bankName} · ${account.phone}`,
     confirm: 'Remove',
     cancel: 'Keep it',
@@ -114,11 +116,12 @@ const preview = computed(() =>
 </script>
 
 <template>
-  <BaseModal v-model="open" center width="max-w-md" title="Where tenants pay you">
-    <p class="text-sm text-slate-500">Tenants send rent straight to these mobile money numbers or your bank account. Renta shows them the steps, and you confirm each payment.</p>
+  <BaseModal v-model="open" center width="max-w-md" title="Mobile money & bank">
+    <p class="text-sm text-slate-500">Tenants send rent straight to these mobile money numbers or your bank accounts. Renta shows them the steps, and you confirm each payment.</p>
     <p v-if="saved" class="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 class="size-4" /> {{ saved }}</p>
 
-    <ul class="mt-4 space-y-2.5">
+    <p class="pa-head mt-4"><Smartphone class="size-3.5" /> Mobile money</p>
+    <ul class="mt-2 space-y-2.5">
       <li v-for="id in NETWORK_IDS" :key="id" class="overflow-hidden rounded-2xl ring-1" :class="editing === id ? 'ring-2 ring-brand-500' : 'ring-slate-200'">
         <div class="flex items-center gap-3 p-3">
           <span class="flex size-11 shrink-0 items-center justify-center rounded-xl text-[11px] font-extrabold" :style="{ background: NETWORKS[id].gradient, color: NETWORKS[id].ink }">
@@ -172,12 +175,13 @@ const preview = computed(() =>
       </li>
     </ul>
 
-    <!-- Bank accounts (optional, up to two): tenants pay into one and send you the receipt, you confirm it -->
+    <!-- Bank accounts (optional, up to four): tenants pay into one and send you the receipt, you confirm it -->
+    <p class="pa-head mt-5"><Landmark class="size-3.5" /> Bank accounts <span class="font-normal tracking-normal normal-case text-slate-400">· up to four</span></p>
     <div v-for="(r, i) in bankRows" :key="r.slot" class="mt-2.5 overflow-hidden rounded-2xl ring-1" :class="editing === r.slot ? 'ring-2 ring-brand-500' : 'ring-slate-200'">
       <div class="flex items-center gap-3 p-3">
         <span class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><Landmark class="size-5" /></span>
         <div class="min-w-0 flex-1">
-          <p class="font-semibold text-slate-900">{{ i ? 'Second bank account' : 'Bank account' }}</p>
+          <p class="font-semibold text-slate-900">{{ BANK_TITLES[i] }}</p>
           <p v-if="r.account" class="truncate text-xs text-slate-500">{{ r.account.bankName }} · {{ r.account.phone }} · {{ r.account.accountName }}</p>
           <p v-else class="text-xs text-slate-400">{{ i ? 'Optional' : 'Not added' }}</p>
         </div>
@@ -224,4 +228,14 @@ const preview = computed(() =>
   transition: background-color 0.15s ease;
 }
 .icon-btn:hover { background: var(--color-slate-100); }
+.pa-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-slate-500);
+}
 </style>

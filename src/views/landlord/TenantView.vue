@@ -8,7 +8,7 @@ import {
 import { useRentalStore } from '@/stores/rental'
 import { formatUGX, formatDate, formatPeriod, timeLeft } from '@/utils/format'
 import { rentDaysLeft, rentEnded } from '@/lib/now'
-import { addMonths } from '@/utils/rentCycle'
+import { anchorOf, monthEnd, monthsBetween } from '@/utils/rentCycle'
 import BaseModal from '@/components/BaseModal.vue'
 import AppInvite from '@/components/AppInvite.vue'
 import ConnectCodeModal from '@/components/ConnectCodeModal.vue'
@@ -35,11 +35,10 @@ const owed = computed(() => (dues.value.length || late.value ? pay.value?.owed ?
 const overdue = computed(() => late.value || dues.value.some((p) => p.status === 'overdue'))
 const paid = computed(() => (t.value ? rental.paymentsForTenant(t.value.id).filter((p) => p.amountPaid).reduce((s, p) => s + p.amountPaid, 0) : 0))
 const left = computed(() => rentDaysLeft(t.value))
+// Whole months paid since they started (calendar months, database/82)
 const months = computed(() => {
   if (!t.value?.leaseStart || !t.value?.leaseEnd) return null
-  const s = new Date(t.value.leaseStart)
-  const e = new Date(t.value.leaseEnd)
-  return Math.max(1, Math.round((e - s) / (30 * 86400000))) // a rent month is 30 days
+  return Math.max(1, monthsBetween(t.value.leaseStart, t.value.leaseEnd))
 })
 // The current rent month (see utils/rentCycle.js)
 const cycle = computed(() => (t.value ? rental.cycleFor(t.value.id) : { started: false }))
@@ -59,7 +58,8 @@ const lastPaidTime = computed(() => {
   const at = cash?.createdAt ?? (receipt && !placeholder(receipt.receivedAt) ? receipt.receivedAt : null)
   return at ? new Date(at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Africa/Kampala' }) : null
 })
-const nextEnd = computed(() => (cycle.value.started ? addMonths(new Date(`${cycle.value.end}T00:00:00`), 1) : null))
+// The day their next month ends (it runs on from this one's end, a calendar month later)
+const nextEnd = computed(() => (cycle.value.started ? monthEnd(cycle.value.end, anchorOf(t.value)) : null))
 const used = computed(() => {
   const c = cycle.value
   if (!c.started || !c.fullDays) return 0
@@ -181,7 +181,7 @@ const endOpen = ref(false)
         <div class="flex items-center justify-between gap-3 px-4 pt-4">
           <p class="flex items-center gap-2 text-sm font-medium text-slate-700"><CalendarClock class="size-4 text-slate-400" /> {{ cycle.ended ? 'Rent due' : 'This rent month' }}</p>
           <span class="rounded-full px-2.5 py-1 text-xs font-semibold" :class="!cycle.started ? 'bg-slate-100 text-slate-600' : cycle.ended ? 'bg-red-50 text-red-700' : left <= 7 ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'">
-            {{ !cycle.started ? 'Not started' : timeLeft(left) }}
+            {{ !cycle.started ? 'Not started' : timeLeft(left, cycle.end) }}
           </span>
         </div>
 
@@ -262,7 +262,8 @@ const endOpen = ref(false)
       <!-- App access given: the link to send, then the app icon once they have registered -->
       <AppInvite v-if="t.userId" :tenant-id="t.id" />
 
-      <!-- Signed tenancy agreement: a photo, for the whole stay (moved in → removed from the room) -->
+      <!-- Tenancy agreement, for the whole stay: their own, or the one of the property they live in (Change for them
+           gives them their own) -->
       <AgreementsPanel :tenant-id="t.id" editable />
 
       <!-- Actions -->

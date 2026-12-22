@@ -103,6 +103,9 @@ const UPDATE = [
   '78_report_reminders.sql',
   '79_utilities.sql',
   '80_agreement_pages_pdf.sql',
+  '81_property_agreements.sql',
+  '82_calendar_rent_months.sql', // after 52, 55, 63 and 68: replaces their rent-time functions
+  '83_four_banks.sql', // after 41, 68 and 69: up to four bank accounts
 ]
 const updateHeader = `-- ============================================================================
 -- Renta UG · update an EXISTING database (GENERATED, do not edit, run \`npm run db:bundle\`)
