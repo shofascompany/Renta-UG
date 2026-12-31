@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import {
   ChevronLeft, Pencil, DoorClosed, Phone, Mail, House, Briefcase, Wallet, CalendarClock, TriangleAlert, ArrowDownLeft, Banknote,
-  Bell, Clock, Smartphone, UserCog,
+  Bell, Clock, Smartphone, UserCog, ArrowRightLeft,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
@@ -13,9 +13,10 @@ import StatTile from '@/components/super/StatTile.vue'
 import ListRow from '@/components/admin/ListRow.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import EndTenancyModal from '@/components/EndTenancyModal.vue'
+import ChangeRoomModal from '@/components/ChangeRoomModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
-// Main admin: one tenant — their stay, money and messages; edit details or end the tenancy.
+// Main admin: one tenant — their stay, money and messages; edit details, change their room or end the tenancy.
 const props = defineProps({ id: String })
 const rental = useRentalStore()
 
@@ -37,6 +38,7 @@ const placeId = computed(() => t.value?.propertyId ?? t.value?.lastPropertyId)
 const dialog = ref(null)
 const form = reactive({ name: '', phone: '', email: '' })
 const endOpen = ref(false)
+const roomOpen = ref(false)
 const busy = ref(false)
 const error = ref('')
 function openEdit() {
@@ -68,6 +70,7 @@ const saveEdit = () => run(() => rental.adminUpdateTenant(props.id, form))
         <RouterLink to="/admin2026/tenants" class="back mb-4 inline-flex h-9 items-center gap-1 rounded-full pr-3.5 pl-2 text-sm font-medium"><ChevronLeft class="size-4" /> Tenants</RouterLink>
       </template>
       <button class="btn-primary" @click="openEdit"><Pencil class="size-4" /> Edit details</button>
+      <button v-if="t.propertyId" class="btn-secondary" data-change-room @click="roomOpen = true"><ArrowRightLeft class="size-4" /> Change room</button>
       <button v-if="t.propertyId" class="btn-secondary" @click="endOpen = true"><DoorClosed class="size-4" /> End tenancy</button>
       <template #stats>
         <div class="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-white/80">
@@ -151,6 +154,8 @@ const saveEdit = () => run(() => rental.adminUpdateTenant(props.id, form))
 
     <!-- End tenancy -->
     <EndTenancyModal v-model="endOpen" :tenant="t" by="admin" />
+    <!-- Change room: to another empty house or room of the same landlord -->
+    <ChangeRoomModal v-model="roomOpen" :tenant="t" by="admin" />
   </div>
 </template>
 

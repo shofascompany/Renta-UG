@@ -110,8 +110,8 @@ const debtors = computed(() => a.topDebtors.value.slice(0, 5))
 const managedCount = computed(() => rental.currentTenants.filter((t) => t.managedByLandlord).length)
 
 const tenantName = (id) => rental.tenantById(id)?.name ?? 'Former tenant'
-// A tenant without a smartphone has their own account page; everyone else opens the normal tenant page
-const tenantLink = (t) => (t.managedByLandlord ? `/landlord/managed/${t.id}` : `/landlord/tenants/${t.id}`)
+// Every tenant, with a smartphone or without, has the same page
+const tenantLink = (t) => `/landlord/tenants/${t.id}`
 const leftTone = (d) => (d === null ? 'disc-slate' : d <= 7 ? 'disc-red' : d <= 30 ? 'disc-amber' : 'disc-sky')
 
 // Utilities (water, electricity, garbage…) tenants pay on top of rent: this month at a glance, and a quick way to add one
@@ -509,7 +509,7 @@ const addUtility = (name = '') => router.push({ path: '/landlord/utilities/new',
         <h2 class="section-title">Shortcuts</h2>
         <div class="sheet">
           <ul class="divide-y divide-slate-100">
-            <ListRow to="/landlord/managed" title="Accounts without smartphones" :subtitle="`${managedCount} tenant${managedCount === 1 ? '' : 's'} you look after`">
+            <ListRow to="/landlord/tenants?show=managed" title="Tenants without smartphones" :subtitle="`${managedCount} tenant${managedCount === 1 ? '' : 's'} you look after`">
               <template #icon><span class="icon-disc disc-slate"><UserCog class="size-5" /></span></template>
             </ListRow>
             <ListRow to="/landlord/notifications" title="Send a notice" subtitle="Message one tenant or everyone">

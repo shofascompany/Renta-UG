@@ -13,23 +13,35 @@ import { downloadPDF, landlordOf } from '@/lib/pdfReport'
 import { useAuthStore } from '@/stores/auth'
 import { formatUGX, formatDate } from '@/utils/format'
 import { rentDaysLeft } from '@/lib/now'
+import { prettyPhone } from '@/lib/phone'
+import { isPlaceholderEmail } from '@/lib/placeholderEmail'
 import AdminHeader from '@/components/admin/AdminHeader.vue'
 import TenantFormModal from '@/components/TenantFormModal.vue'
 import ConnectCodeModal from '@/components/ConnectCodeModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
-// Current tenants as a sortable table. Former tenants live on the Records page.
+// Every current tenant as a sortable table: with the app, not connected yet or without a smartphone, with or without a
+// name or an email (no name: their phone number or email stands in). Former tenants live on the Records page.
 const rental = useRentalStore()
 const query = useFilter('q', '')
 const filter = useFilter('show', 'all', ['all', 'paid', 'owing', 'overdue', 'ending', 'app', 'managed'])
 const sort = useFilter('sort', { key: 'balance', dir: -1 })
 
+const realEmail = (e) => (e && !isPlaceholderEmail(e) ? e : '')
 const all = computed(() =>
   rental.currentTenants.map((t) => {
     const dues = rental.duesForTenant(t.id)
     const pay = rental.payStateFor(t.id) // Paid / Part paid / Not paid (same rule on every page)
+    const name = String(t.name ?? '').trim()
+    const phone = t.phone ? prettyPhone(t.phone) || t.phone : ''
+    const email = realEmail(t.email)
     return {
       ...t,
+      // What the list shows: their name, else their phone number or email, so nobody is a blank row
+      label: name || phone || email || 'No name yet',
+      named: Boolean(name),
+      contact: (name ? phone || email : phone && email) || (name ? '—' : ''),
+      email,
       house: rental.placeName(t.propertyId),
       rent: rental.propertyById(t.propertyId)?.rent ?? 0,
       // What they need to pay now (every month in debt × the rent; a tenant who never paid owes the first month)
@@ -54,14 +66,14 @@ const TESTS = {
 }
 const found = computed(() => {
   const hit = searcher(query.value)
-  return all.value.filter((t) => hit(t.name, t.email, t.phone, t.house))
+  return all.value.filter((t) => hit(t.name, t.label, t.email, t.phone, t.house))
 })
 // Sorted by what the column means: not paid → part paid → paid, not connected → managed → app
 const RANK = { status: { unpaid: 0, part: 1, paid: 2 }, account: { none: 0, managed: 1, app: 2 } }
 const rows = computed(() => {
   const { key, dir } = sort.value
-  const of = (t) => RANK[key]?.[t[key]] ?? t[key]
-  return found.value.filter(TESTS[filter.value]).sort((a, b) => compare(of(a), of(b), dir) || compare(a.name, b.name))
+  const of = (t) => (key === 'name' ? t.label : RANK[key]?.[t[key]] ?? t[key])
+  return found.value.filter(TESTS[filter.value]).sort((a, b) => compare(of(a), of(b), dir) || compare(a.label, b.label))
 })
 function sortBy(key) {
   sort.value = sort.value.key === key ? { key, dir: -sort.value.dir } : { key, dir: key === 'balance' ? -1 : 1 }
@@ -89,7 +101,8 @@ const owedTotal = computed(() => all.value.reduce((s, t) => s + t.balance, 0))
 
 const statusStyle = { paid: 'bg-emerald-50 text-emerald-700', part: 'bg-amber-50 text-amber-800', unpaid: 'bg-red-50 text-red-700' }
 const statusText = { paid: 'Paid', part: 'Part paid', unpaid: 'Not paid' }
-const initials = (name) => name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
+// Their initials; no name yet: a question mark
+const initials = (t) => (t.named ? t.label.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase() : '?')
 
 // The list as shown (filter, search and order), as a PDF
 const auth = useAuthStore()
@@ -107,7 +120,7 @@ async function exportPDF() {
       subtitle: `${filterLabel.value}${query.value.trim() ? ` · search "${query.value.trim()}"` : ''} · ${list.length} tenant${list.length === 1 ? '' : 's'}`,
       landlord: landlordOf(auth),
       columns: [
-        { label: 'Name', value: (t) => t.name },
+        { label: 'Name', value: (t) => (t.named ? t.label : 'No name yet') },
         { label: 'Phone', value: (t) => t.phone ?? '' },
         { label: 'Email', value: (t) => t.email ?? '' },
         { label: 'House', value: (t) => t.house },
@@ -117,7 +130,7 @@ async function exportPDF() {
         { label: 'Payment details', value: (t) => t.pay?.detail ?? '' },
         { label: 'Moved in', value: (t) => (t.leaseStart ? formatDate(t.leaseStart) : '') },
         { label: 'Rental time ends', value: (t) => (t.leaseEnd ? formatDate(t.leaseEnd) : '') },
-        { label: 'Account', value: (t) => ({ app: 'Uses the app', managed: 'No smartphone (managed)', none: 'Not connected' })[t.account] },
+        { label: 'Account', value: (t) => ({ app: 'Uses the app', managed: 'No smartphone', none: 'Not connected yet' })[t.account] },
       ],
       rows: list,
       totals: ['Total', '', '', '', sum((t) => t.rent), sum((t) => t.balance), '', '', '', '', ''],
@@ -131,8 +144,10 @@ async function exportPDF() {
 
 const adding = ref(false)
 const codeFor = ref(null)
-function onSaved(t) {
-  if (!t.userId && !t.managedByLandlord) codeFor.value = t.id
+// A tenant with a smartphone who already has a Renta account of their own joins it with a connection code
+// (TenantFormModal: "Connect them to the app?" → Now → Get a connection code)
+function onSaved(t, how) {
+  if (how === 'code') codeFor.value = t.id
 }
 </script>
 
@@ -237,10 +252,10 @@ function onSaved(t) {
           <tr v-for="t in rows" :key="t.id" class="group cursor-pointer transition-colors hover:bg-slate-50" @click="$router.push(`/landlord/tenants/${t.id}`)">
             <td class="px-4 py-3">
               <div class="flex items-center gap-3">
-                <span class="icon-disc disc-brand size-9 rounded-full text-xs font-bold">{{ initials(t.name) }}</span>
+                <span class="icon-disc disc-brand size-9 rounded-full text-xs font-bold">{{ initials(t) }}</span>
                 <div class="min-w-0">
-                  <p class="truncate font-medium text-slate-900">{{ t.name }}</p>
-                  <p class="truncate text-xs text-slate-500">{{ t.phone || t.email || '—' }}</p>
+                  <p class="truncate font-medium" :class="t.named ? 'text-slate-900' : 'text-slate-700'">{{ t.label }}</p>
+                  <p class="truncate text-xs text-slate-500">{{ t.named ? t.contact : t.contact || 'No name yet' }}</p>
                 </div>
               </div>
             </td>
@@ -256,7 +271,7 @@ function onSaved(t) {
             </td>
             <td class="px-4 py-3 text-xs">
               <span v-if="t.account === 'app'" class="inline-flex items-center gap-1 font-medium text-emerald-700"><Smartphone class="size-3.5" /> App</span>
-              <span v-else-if="t.account === 'managed'" class="inline-flex items-center gap-1 font-medium text-slate-600"><UserCog class="size-3.5" /> Managed</span>
+              <span v-else-if="t.account === 'managed'" class="inline-flex items-center gap-1 font-medium text-slate-600"><UserCog class="size-3.5" /> No smartphone</span>
               <button v-else class="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-1 font-semibold text-brand-700 hover:bg-brand-100" @click.stop="codeFor = t.id"><KeyRound class="size-3" /> Get code</button>
             </td>
             <td class="pr-4"><ChevronRight class="size-4 text-slate-300 group-hover:text-slate-500" /></td>
@@ -271,10 +286,10 @@ function onSaved(t) {
       <ul v-if="rows.length" class="divide-y divide-slate-100">
         <li v-for="t in rows" :key="t.id">
           <button type="button" class="flex w-full items-center gap-3.5 px-4 py-4 text-left active:bg-slate-50" @click="$router.push(`/landlord/tenants/${t.id}`)">
-            <span class="icon-disc disc-solid size-11 rounded-full text-xs font-bold">{{ initials(t.name) }}</span>
+            <span class="icon-disc disc-solid size-11 rounded-full text-xs font-bold">{{ initials(t) }}</span>
             <div class="min-w-0 flex-1">
-              <p class="flex items-center gap-1.5 truncate font-medium text-slate-900">
-                {{ t.name }}
+              <p class="flex items-center gap-1.5 truncate font-medium" :class="t.named ? 'text-slate-900' : 'text-slate-700'">
+                {{ t.label }}
                 <UserCog v-if="t.account === 'managed'" class="size-3.5 shrink-0 text-slate-400" />
                 <Smartphone v-else-if="t.account === 'app'" class="size-3.5 shrink-0 text-emerald-600" />
               </p>

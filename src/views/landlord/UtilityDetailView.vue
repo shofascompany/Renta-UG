@@ -13,7 +13,8 @@ import UtilityDetail from '@/components/utilities/UtilityDetail.vue'
 
 // One utility (landlord): the three-dot menu at the top right edits it (its own page, UtilityFormView.vue), pauses or
 // deletes it; the page itself (components/utilities/UtilityDetail.vue) shows where each tenant stands today, every
-// payment with its receipt, and its settings.
+// payment with its receipt, and its settings. Record a payment (under the first card) opens the Record payment page;
+// once the payment is recorded it comes back here and says so.
 const props = defineProps({ id: { type: String, required: true } })
 const rental = useRentalStore()
 const route = useRoute()
@@ -115,14 +116,19 @@ async function remove() {
     </div>
 
     <template v-if="utility">
-      <UtilityDetail :utility="utility" />
-      <RouterLink
-        v-if="utility.active"
-        :to="{ path: '/landlord/utilities', query: { tab: 'record', utility: utility.id } }"
-        class="btn-primary mt-6 h-12 w-full rounded-2xl"
-      >
-        <HandCoins class="size-4" /> Record a payment for {{ utility.name }}
-      </RouterLink>
+      <UtilityDetail :utility="utility">
+        <!-- Under the first card. After the payment is recorded, the landlord comes back here (from=utility) -->
+        <template #actions>
+          <RouterLink
+            v-if="utility.active"
+            :to="{ path: '/landlord/utilities', query: { tab: 'record', utility: utility.id, from: 'utility' } }"
+            class="btn-primary h-12 w-full rounded-2xl"
+            data-record-utility
+          >
+            <HandCoins class="size-4" /> Record a payment for {{ utility.name }}
+          </RouterLink>
+        </template>
+      </UtilityDetail>
     </template>
 
     <div v-else class="sheet">

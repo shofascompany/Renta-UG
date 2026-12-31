@@ -7,6 +7,9 @@ import * as webpush from 'web-push'
 
 const EVERY_MS = 10_000
 const TAGS = { reminder: 'lease-reminder', rent_due: 'rent-due', status: 'rent-status' }
+// Repeat reminders replace the older one instead of stacking (and still sound: public/sw.js renotify). The daily
+// utility reminder (database/84) is a 'utility' notice titled 'Utility reminder'.
+const tagOf = (n) => (n.type === 'utility' && n.title === 'Utility reminder' ? 'utility-reminder' : (TAGS[n.type] ?? n.id))
 const TO_PAYMENTS = new Set(['payment', 'rent_due', 'status'])
 // Utilities (water, electricity…): a payment opens the Payments tab of the Utilities page, anything else the list
 const utilityUrl = (n) => (/payment/i.test(n.title ?? '') ? '/tenant/utilities?tab=payments' : '/tenant/utilities')
@@ -40,7 +43,7 @@ export async function sendPendingPush(db, env = process.env) {
     if (!t?.user_id) continue // tenant hasn't connected an account
     await deliver(db, t.user_id, {
       ...brand(n),
-      tag: TAGS[n.type] ?? n.id, // repeat reminders replace the older one instead of stacking
+      tag: tagOf(n),
       url: tenantUrl(n),
     })
     sent++

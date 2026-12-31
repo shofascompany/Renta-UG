@@ -13,6 +13,7 @@ import BaseModal from '@/components/BaseModal.vue'
 import AppInvite from '@/components/AppInvite.vue'
 import EndTenancyModal from '@/components/EndTenancyModal.vue'
 import TenantFormModal from '@/components/TenantFormModal.vue'
+import TenantKindCards from '@/components/TenantKindCards.vue'
 import AdminHeader from '@/components/admin/AdminHeader.vue'
 import HeaderAction from '@/components/admin/HeaderAction.vue'
 import { useRentalStore } from '@/stores/rental'
@@ -21,6 +22,7 @@ import { rentDaysLeft } from '@/lib/now'
 import EmptyState from '@/components/EmptyState.vue'
 import AgreementsPanel from '@/components/AgreementsPanel.vue'
 import { askConfirm } from '@/composables/useConfirm'
+import { isPlaceholderEmail } from '@/lib/placeholderEmail'
 
 
 const props = defineProps({ id: String })
@@ -44,7 +46,9 @@ async function toggleManaged() {
   }
 }
 
-// They got a smartphone: create their login (phone sign-in, no connection code)
+// Let them sign in now: their login is made with their phone number or email (no connection code); the first time they
+// add their details and choose a password
+const realEmail = (e) => (e && !isPlaceholderEmail(e) ? e : '')
 const accessOpen = ref(false)
 const accessBusy = ref(false)
 const accessError = ref('')
@@ -54,7 +58,7 @@ async function giveAccess() {
   accessError.value = ''
   try {
     const res = await rental.giveAppAccess(tenant.value.id)
-    accessGiven.value = res.phone
+    accessGiven.value = res.signInWith || res.phone || ''
     accessOpen.value = false
   } catch (e) {
     accessError.value = e.message
@@ -118,9 +122,9 @@ const collected = computed(() => payments.value.reduce((s, p) => s + p.amountPai
 const initials = (name) => (name ?? '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
 
 // ── Add a tenant to this house ──
-// First a card: does the tenant have a smartphone? Then the usual form for that kind of tenant, with this house /
-// room already chosen (only here: other pages open the form straight away). Someone who rented from you before can
-// be moved back in from the same card.
+// First a card: does the tenant have a smartphone? (TenantKindCards, as on a rental's rooms.) Then the usual form for
+// that kind of tenant, with this house / room already chosen. The Tenants and Records pages open the form straight
+// away. Someone who rented from you before can be moved back in from the same card.
 const pickOpen = ref(false)
 const pickStep = ref('kind') // kind | returning
 const formOpen = ref(false)
@@ -152,8 +156,9 @@ async function moveIn(r) {
     movingIn.value = ''
   }
 }
-function onTenantSaved(t) {
-  if (!t.managedByLandlord) showCode.value = true // has a smartphone: give them the connection code now
+// They already have a Renta account of their own: the connection code joins it (TenantFormModal → Connect → Now)
+function onTenantSaved(t, how) {
+  if (how === 'code') showCode.value = true
 }
 </script>
 
@@ -198,7 +203,7 @@ function onTenantSaved(t) {
                 <dt class="text-slate-500">Phone</dt>
                 <dd><a :href="`tel:${tenant.phone}`" class="flex items-center gap-1.5 font-medium text-slate-900 hover:text-brand-700"><Phone class="size-3.5" /> {{ tenant.phone }}</a></dd>
               </div>
-              <div v-if="tenant.email" class="flex items-center justify-between gap-3 px-5 py-3">
+              <div v-if="realEmail(tenant.email)" class="flex items-center justify-between gap-3 px-5 py-3">
                 <dt class="text-slate-500">Email</dt>
                 <dd class="min-w-0"><a :href="`mailto:${tenant.email}`" class="flex items-center gap-1.5 truncate font-medium text-slate-900 hover:text-brand-700"><Mail class="size-3.5 shrink-0" /> <span class="truncate">{{ tenant.email }}</span></a></dd>
               </div>
@@ -213,20 +218,21 @@ function onTenantSaved(t) {
                   <Smartphone class="size-4" /> Give app access
                 </button>
                 <template v-else>
-                  <button class="btn-primary h-11 w-full" @click="showCode = true"><KeyRound class="size-4" /> Get connection code</button>
+                  <button class="btn-primary h-11 w-full" data-sign-in-now @click="accessOpen = true"><Smartphone class="size-4" /> Let them sign in now</button>
+                  <button class="btn-secondary h-11 w-full" @click="showCode = true"><KeyRound class="size-4" /> Get connection code</button>
                   <button class="w-full py-1 text-xs font-medium text-brand-700 hover:text-brand-600 disabled:opacity-50" :disabled="switching" @click="toggleManaged">
                     No smartphone? Manage this tenant yourself
                   </button>
                 </template>
                 <p v-if="switchError" class="field-error">{{ switchError }}</p>
               </template>
-              <RouterLink v-if="tenant.managedByLandlord" :to="`/landlord/managed/${tenant.id}`" class="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100">
-                <UserCog class="size-4 text-slate-500" /> <span class="flex-1">Open their account page</span> <ChevronRight class="size-4 text-slate-400" />
+              <RouterLink :to="`/landlord/tenants/${tenant.id}`" class="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                <UserCog class="size-4 text-slate-500" /> <span class="flex-1">Open their page</span> <ChevronRight class="size-4 text-slate-400" />
               </RouterLink>
               <AppInvite v-if="tenant.userId" :tenant-id="tenant.id" />
               <p v-if="accessGiven && !tenant.usesApp" class="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
                 <CheckCircle2 class="mt-0.5 size-4 shrink-0" />
-                <span>App access given. {{ tenant.name.split(' ')[0] }} can now sign in with <strong>{{ accessGiven }}</strong>. No code needed.</span>
+                <span>App access given. {{ String(tenant.name ?? '').split(' ')[0] || 'They' }} can now sign in with <strong>{{ accessGiven }}</strong>. No code needed.</span>
               </p>
               <div class="grid grid-cols-2 gap-2">
                 <button class="btn-secondary h-11" @click="recordPay(0)"><Banknote class="size-4" /> Record payment</button>
@@ -318,31 +324,14 @@ function onTenantSaved(t) {
            someone from Records back in. You stay on this page. -->
       <BaseModal v-model="pickOpen" center width="max-w-md" :title="`Add a tenant · ${property.name}`">
         <!-- 1. With a smartphone, or without -->
-        <div v-if="pickStep === 'kind'" class="space-y-3" data-add-kind>
-          <p class="text-sm text-slate-500">Does the tenant have a smartphone?</p>
-          <button type="button" class="kind-card kind-phone" data-add-kind-choice="phone" @click="newTenant(false)">
-            <span class="kind-ico"><Smartphone class="size-6" /></span>
-            <span class="min-w-0 flex-1 text-left">
-              <span class="block text-base font-semibold">With a smartphone</span>
-              <span class="block text-xs opacity-80">They join with a connection code and use the app</span>
-            </span>
-            <ChevronRight class="size-5 shrink-0 opacity-70" />
-          </button>
-          <button type="button" class="kind-card kind-managed" data-add-kind-choice="managed" @click="newTenant(true)">
-            <span class="kind-ico"><UserCog class="size-6" /></span>
-            <span class="min-w-0 flex-1 text-left">
-              <span class="block text-base font-semibold">Without a smartphone</span>
-              <span class="block text-xs opacity-80">You manage them and record their payments</span>
-            </span>
-            <ChevronRight class="size-5 shrink-0 opacity-70" />
-          </button>
+        <TenantKindCards v-if="pickStep === 'kind'" @choose="newTenant">
           <button v-if="returning.length" type="button" class="back-in" data-add-returning @click="pickError = ''; pickStep = 'returning'">
             <History class="size-4 shrink-0 text-slate-500" />
             <span class="min-w-0 flex-1 text-left">Rented from you before? Move them back in</span>
             <span class="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 tabular-nums">{{ returning.length }}</span>
             <ChevronRight class="size-4 shrink-0 text-slate-400" />
           </button>
-        </div>
+        </TenantKindCards>
 
         <!-- 2. Someone who rented from you before -->
         <div v-else class="space-y-4">
@@ -400,18 +389,19 @@ function onTenantSaved(t) {
               <span class="icon-disc disc-brand rounded-full"><Smartphone class="size-5" /></span>
               <div class="min-w-0">
                 <p class="truncate font-medium text-slate-900">{{ tenant.name }}</p>
-                <p class="text-sm text-slate-500">{{ tenant.phone || 'No phone number' }}</p>
+                <p class="truncate text-sm text-slate-500">{{ tenant.phone || realEmail(tenant.email) || 'No phone number or email' }}</p>
               </div>
             </div>
             <ol class="space-y-2 text-sm text-slate-600">
               <li class="flex gap-2.5"><span class="step-dot">1</span> Their account is created now, already linked to you. No connection code.</li>
-              <li class="flex gap-2.5"><span class="step-dot">2</span> They open Renta and sign in with this phone number.</li>
-              <li class="flex gap-2.5"><span class="step-dot">3</span> They add their email and choose a password, then they're in.</li>
+              <li class="flex gap-2.5"><span class="step-dot">2</span> They open Renta and sign in with this phone number or email.</li>
+              <li class="flex gap-2.5"><span class="step-dot">3</span> The first time, they add their details and choose a password, then their dashboard opens.</li>
             </ol>
+            <p v-if="!tenant.phone && !realEmail(tenant.email)" class="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Add their phone number or email first, on their page (Details → Edit).</p>
             <p v-if="accessError" class="form-error" role="alert">{{ accessError }}</p>
             <div class="flex justify-end gap-2">
               <button class="btn-secondary" @click="accessOpen = false">Cancel</button>
-              <button :data-busy="Boolean(accessBusy)" class="btn-primary" :disabled="accessBusy || !tenant.phone" @click="giveAccess">
+              <button :data-busy="Boolean(accessBusy)" class="btn-primary" :disabled="accessBusy || (!tenant.phone && !realEmail(tenant.email))" @click="giveAccess">
                 {{ accessBusy ? 'Setting up…' : 'Give app access' }}
               </button>
             </div>
@@ -424,32 +414,7 @@ function onTenantSaved(t) {
 
 <style scoped>
 .person-card { background: var(--color-white); box-shadow: inset 0 0 0 1px var(--color-slate-200); }
-/* Add a tenant: with a smartphone, or without (the same cards as Record a payment) */
-.kind-card {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.9rem;
-  border-radius: 1.25rem;
-  padding: 1rem;
-  color: #fff;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-.kind-card:hover { transform: translateY(-2px); }
-.kind-card:active { transform: scale(0.98); }
-.kind-phone { background: linear-gradient(135deg, #14b8a6 0%, #0f766e 55%, #0a3b38 100%); box-shadow: 0 14px 28px -16px rgb(15 118 110 / 0.9); }
-.kind-managed { background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 50%, #4c1d95 100%); box-shadow: 0 14px 28px -16px rgb(109 40 217 / 0.9); }
-.kind-ico {
-  display: flex;
-  width: 3rem;
-  height: 3rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.95rem;
-  background: rgb(var(--glass) / 0.18);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
-}
+/* Add a tenant: "Rented from you before?" under the two cards */
 .back-in {
   display: flex;
   width: 100%;

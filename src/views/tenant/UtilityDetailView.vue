@@ -5,7 +5,7 @@ import { ArrowLeft, Check, Clock, CircleAlert, Pause, CalendarDays, Smartphone, 
 import { useTenant } from '@/composables/useTenant'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { now } from '@/lib/now'
-import { utilityState, mostToPay, rangesText, fullDate, durationText, frequencyOf, perText } from '@/lib/utilities'
+import { utilityState, mostToPay, rangesText, fullDate, dayAfter, durationText, frequencyOf, perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
@@ -13,7 +13,8 @@ import UtilityPaymentRow from '@/components/utilities/UtilityPaymentRow.vue'
 
 // Tenant: one utility on its own full page. What it is (the amount, and how often), where they stand (today, the days
 // not paid, paid up to), how it can be paid, the landlord's note, and Pay utility. Their payments of it are listed
-// with their receipts (tap one → its own page). Dates are in full: "Paid up to 14 January 2027".
+// with their receipts (tap one → its own page). Dates are in full: "Paid up to 1 February 2027" (like rent: the day
+// after the last day paid).
 const props = defineProps({ id: { type: String, required: true } })
 const router = useRouter()
 const { rental, tenant } = useTenant()
@@ -41,7 +42,7 @@ const NOW_TEXT = { paid: 'Paid', waiting: 'Waiting for your landlord', due: 'Not
 const headline = computed(() => {
   const x = s.value
   if (!x) return ''
-  if (x.now === 'paid') return `Paid up to ${fullDate(x.upTo)}`
+  if (x.now === 'paid') return `Paid up to ${fullDate(dayAfter(x.upTo))}`
   if (x.now === 'waiting') return 'Waiting for your landlord'
   if (x.now === 'off') return 'Paused'
   if (x.now === 'later') return `You pay it from ${fullDate(x.first)}`
@@ -100,7 +101,7 @@ async function downloadOnce(p) {
           <div class="t-row"><dt>Today</dt><dd>{{ NOW_TEXT[s.now] }}<span class="t-sub">{{ fullDate(s.today) }}</span></dd></div>
           <div v-if="s.owedDays" class="t-row"><dt>Not paid</dt><dd class="t-red">{{ rangesText(s.owed) }}<span class="block text-xs font-normal tabular-nums">{{ formatUGX(owed) }} · {{ durationText(s.owedDays, u) }}</span></dd></div>
           <div v-if="s.waiting.length" class="t-row"><dt>Waiting</dt><dd class="t-amber">{{ rangesText(s.waiting) }}</dd></div>
-          <div class="t-row"><dt>Paid up to</dt><dd>{{ s.upTo ? fullDate(s.upTo) : 'Nothing paid yet' }}<span v-if="s.ahead" class="block text-xs font-normal text-emerald-700">{{ durationText(s.ahead, u) }} ahead</span></dd></div>
+          <div class="t-row"><dt>Paid up to</dt><dd>{{ s.upTo ? fullDate(dayAfter(s.upTo)) : 'Nothing paid yet' }}<span v-if="s.ahead" class="block text-xs font-normal text-emerald-700">{{ durationText(s.ahead, u) }} ahead</span></dd></div>
           <div class="t-row"><dt>How often</dt><dd>{{ frequencyOf(u).label }}<span class="t-sub">Pay any amount: it pays for the days it covers</span></dd></div>
           <div class="t-row"><dt>You pay it from</dt><dd>{{ fullDate(s.first) }}</dd></div>
         </dl>

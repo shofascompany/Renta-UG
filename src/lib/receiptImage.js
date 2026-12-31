@@ -1,5 +1,5 @@
 import { formatUGX } from '../utils/format.js' // relative, so the tests can load this file too
-import { monthParts } from '../utils/rentCycle.js'
+import { OLD_MONTH_DAYS, monthParts } from '../utils/rentCycle.js'
 
 // A plain landscape receipt, drawn on a canvas and saved as a PNG.
 // No decoration: just the facts someone may need to prove a rent payment.
@@ -31,21 +31,30 @@ const fileWords = (s) =>
 // A utility payment adds the utility: "John Kamera Water Receipt No. 30591874.png"
 export const receiptFileName = (r) => {
   const name = fileWords(r.tenantName)
+  // A rent-not-paid notice: "John Kamera Rent Not Paid 31 Dec 2026.png"
+  if (r.kind === 'unpaid') return `${name || 'Renta'} Rent Not Paid ${shortDay(new Date().toISOString())}.png`
   const utility = r.kind === 'utility' ? fileWords(r.utility) : ''
   return `${[name || 'Renta', utility].filter(Boolean).join(' ')} Receipt No. ${receiptNumber(r.id)}.png`
 }
 
 // Whole months are shown as months only ("1 month", "2 months"); less than a month is shown in days ("12 days").
 // Days are added only when they are left over ("1 month 15 days"). parts: the rent months it gave time to,
-// [{ days, len }]: a month given all its days is 1 month, whatever its length (a calendar month, database/82: 28 to
-// 31 days). Without them a month is counted as 30 days.
+// [{ days, len }]: a month given all its days is 1 month, whatever its length (a calendar month, database/82 and 89:
+// 28 to 31 days; one counted before calendar months, 30). Without them a month is counted as 30 days.
 export function rentalTime(days, parts = null) {
   const n = Math.max(0, Math.round(Number(days) || 0))
   if (!n) return '—'
   const split = parts?.length ? monthParts(parts) : null
-  const months = split ? split.months : Math.floor(n / 30)
-  const rest = split ? split.days : n % 30
+  const months = split ? split.months : Math.floor(n / OLD_MONTH_DAYS)
+  const rest = split ? split.days : n % OLD_MONTH_DAYS
   return [months && `${months} month${months === 1 ? '' : 's'}`, rest && `${rest} day${rest === 1 ? '' : 's'}`].filter(Boolean).join(' ')
+}
+
+// How much of one rent month is paid for: "1 month" once it has all its days (len: how many days that month is, 28 to
+// 31), else "15 days" (how many days a month is is never shown)
+export const coveredText = (days, len) => {
+  const n = Math.max(0, Math.round(Number(days) || 0))
+  return len > 0 && n >= len ? '1 month' : `${n} day${n === 1 ? '' : 's'}`
 }
 
 // "1 Jan – 30 Jan 2027", or "31 Dec 2026 – 30 Jan 2027" across two years
@@ -57,9 +66,10 @@ export function dayRange(from, to) {
   return `${a} – ${shortDay(to)}`
 }
 
-// The "Rent period" line: the first and last day the payment pays for, and how long that is. A top-up made while
-// days were still left starts the day after the time before it ends (window.start), whatever day it was paid on.
-// Without that information (older payments) it stays the rent month, as before.
+// The "Rent period" line: the day the payment's time starts, the day it ends and how long that is ("1 Dec 2026 – 1 Jan
+// 2027 · 1 month"). A month runs on from the one before it: it starts the day after the time before it ended (the
+// first one of the rental time: on its own day; window.start), whatever day it was paid on. Without that information
+// (older payments) it stays the rent month.
 function rentPeriod(r) {
   const w = r.window
   if (w?.days && w.to) return `${dayRange(w.start ?? w.from, w.to)} · ${rentalTime(w.days, w.parts)}`
@@ -234,7 +244,8 @@ export function drawReceipt(r) {
       ctx.fillText(fit(ctx, row.method || '—', cols[3] - cols[2] - 40), cols[2], y)
       ctx.textAlign = 'right'
       ctx.fillText(formatUGX(row.amount), cols[4] - 60, y)
-      ctx.fillText(`${row.days} day${row.days === 1 ? '' : 's'}`, R, y)
+      // A payment that paid the whole month says "1 month", never its number of days
+      ctx.fillText(coveredText(row.days, inst.len), R, y)
       ctx.textAlign = 'left'
       y += 10
     }
@@ -242,7 +253,7 @@ export function drawReceipt(r) {
     ctx.fillStyle = INK
     ctx.font = `700 23px ${FONT}`
     ctx.fillText(
-      fit(ctx, `Paid ${formatUGX(inst.paid)} of ${formatUGX(inst.rent)} · ${inst.balance > 0 ? `Balance ${formatUGX(inst.balance)}` : 'Paid in full'} · ${inst.days} of ${inst.len ?? 30} days covered`, R - L),
+      fit(ctx, `Paid ${formatUGX(inst.paid)} of ${formatUGX(inst.rent)} · ${inst.balance > 0 ? `Balance ${formatUGX(inst.balance)}` : 'Paid in full'} · ${coveredText(inst.days, inst.len)} covered`, R - L),
       L,
       y,
     )
@@ -266,6 +277,108 @@ export function drawReceipt(r) {
   return c
 }
 
+/**
+ * A notice for a tenant who has not paid (kind 'unpaid'): the same size and look as a receipt, but it says plainly
+ * that nothing was paid. For any tenant, with or without the app: the landlord saves it or sends it on WhatsApp.
+ * n = { kind: 'unpaid', tenantName, tenantPhone, property, landlordName, rent (a month), owed, part (paid some of it),
+ *       how ('2 months × 400,000'), endedOn (the day their rental time ended, null before their first payment),
+ *       daysWithout (days since it ended) }
+ */
+export function drawUnpaidNotice(n) {
+  const RED = '#b91c1c'
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = H
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, W, H)
+  ctx.textBaseline = 'alphabetic'
+  const L = 90
+  const R = W - 90
+
+  // Header
+  ctx.fillStyle = INK
+  ctx.font = `700 40px ${FONT}`
+  ctx.fillText('Renta UG', L, 120)
+  ctx.fillStyle = RED
+  ctx.font = `600 24px ${FONT}`
+  ctx.fillText('RENT NOT PAID · NOTICE', L, 160)
+  ctx.textAlign = 'right'
+  ctx.fillStyle = INK
+  ctx.font = `700 28px ${FONT}`
+  ctx.fillText('Not a receipt', R, 120)
+  ctx.fillStyle = MUTED
+  ctx.font = `400 22px ${FONT}`
+  ctx.fillText(`Issued ${day(new Date().toISOString())}`, R, 160)
+  ctx.textAlign = 'left'
+  ctx.strokeStyle = INK
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(L, 195)
+  ctx.lineTo(R, 195)
+  ctx.stroke()
+
+  // What is owed
+  ctx.fillStyle = MUTED
+  ctx.font = `600 22px ${FONT}`
+  ctx.fillText('AMOUNT OWED', L, 255)
+  ctx.fillStyle = RED
+  ctx.font = `700 64px ${FONT}`
+  ctx.fillText(formatUGX(n.owed), L, 330)
+  ctx.textAlign = 'right'
+  ctx.font = `700 26px ${FONT}`
+  ctx.fillText(n.part ? 'PART PAID · BALANCE NOT PAID' : 'NOT PAID', R, 300)
+  if (n.daysWithout > 0) {
+    ctx.font = `600 22px ${FONT}`
+    ctx.fillText(`${daysWord(n.daysWithout)} without paying`, R, 338)
+  }
+  ctx.textAlign = 'left'
+
+  const rows = [
+    [
+      ['Tenant', n.tenantName],
+      ['Tenant phone', n.tenantPhone],
+      ['Property', n.property],
+      ['Landlord', n.landlordName],
+    ],
+    [
+      ['Rent', n.rent > 0 ? `${formatUGX(n.rent)} a month` : '—'],
+      ['Rental time ended on', n.endedOn ? day(n.endedOn) : 'Not started: no rent paid yet'],
+      ['Owed for', n.how || '—'],
+      ['Days without paying', n.daysWithout > 0 ? daysWord(n.daysWithout) : '—', n.daysWithout > 0 ? RED : null],
+    ],
+  ]
+  const colW = (R - L - 60) / 2
+  rows.forEach((col, ci) => {
+    const x = L + ci * (colW + 60)
+    col.forEach(([label, value, tone], ri) => {
+      const y = 400 + ri * 78
+      ctx.fillStyle = MUTED
+      ctx.font = `400 20px ${FONT}`
+      ctx.fillText(label, x, y)
+      ctx.fillStyle = tone ?? INK
+      ctx.font = `600 26px ${FONT}`
+      ctx.fillText(fit(ctx, value || '—', colW), x, y + 34)
+    })
+  })
+
+  const fy = H - 110
+  ctx.strokeStyle = LINE
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.moveTo(L, fy)
+  ctx.lineTo(R, fy)
+  ctx.stroke()
+  ctx.fillStyle = MUTED
+  ctx.font = `400 19px ${FONT}`
+  ctx.fillText(
+    fit(ctx, 'This notice is not a receipt: no payment was received for the amount above. Please pay your landlord as soon as you can.', R - L),
+    L,
+    fy + 40,
+  )
+  return c
+}
+
 const standaloneIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) && window.matchMedia?.('(display-mode: standalone)').matches
 
 function saveBlob(blob, name) {
@@ -281,7 +394,8 @@ function saveBlob(blob, name) {
 
 // Made in one go, with no waiting: phones only open the share list straight from the tap itself
 function makeFile(r) {
-  const bytes = Uint8Array.from(atob(drawReceipt(r).toDataURL('image/png').split(',')[1]), (c) => c.charCodeAt(0))
+  const canvas = r.kind === 'unpaid' ? drawUnpaidNotice(r) : drawReceipt(r)
+  const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), (c) => c.charCodeAt(0))
   const blob = new Blob([bytes], { type: 'image/png' })
   const name = receiptFileName(r)
   return { blob, name, file: new File([blob], name, { type: 'image/png' }) }

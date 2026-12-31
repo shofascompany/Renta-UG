@@ -13,13 +13,14 @@ import { drawReceipt, receiptNumber } from '@/lib/receiptImage'
 import { prettyPhone } from '@/lib/networks'
 import { scrollPageTo } from '@/lib/pageScroll'
 import { formatUGX } from '@/utils/format'
-import { fullDate, rangesOf, paymentDuration, showsMethod, utilityReceiptMethod, PAYMENT_STATUS } from '@/utils/utilityMonths'
+import { fullDate, rangesOf, rangesText, dayAfter, paymentDuration, showsMethod, utilityReceiptMethod, PAYMENT_STATUS } from '@/utils/utilityMonths'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from '@/components/utilities/UtilityIcon.vue'
 
 // One utility payment as a full page, for the tenant, the landlord and the main admin alike:
 //   /tenant/utilities/payment/:id  ·  /landlord/utilities/payment/:id  ·  /admin2026/utilities/payment/:id
-// The amount, the days it pays for (first and last day, in full), who paid and who to, and every detail. How it was
+// The amount, the days it pays for (in full, like rent: from the first day to the day after the last day paid,
+// "1 January 2027 – 1 February 2027"), who paid and who to, and every detail. How it was
 // paid shows only for mobile money and bank. Confirmed: the receipt itself, with Download and WhatsApp.
 // The landlord confirms or turns down a tenant's payment here (?reject=1 opens on "why"); a tenant can take back one
 // still waiting. The main admin only reads.
@@ -33,7 +34,8 @@ const p = computed(() => rental.utilityPaymentIndex.get(props.id) ?? null)
 // The days it pays for (stretches of days in a row), and how long that is: "1 month 15 days"
 const runs = computed(() => (p.value ? rangesOf(p.value) : []))
 const duration = computed(() => (p.value && runs.value.length ? paymentDuration(p.value, rental.utilityById(p.value.utilityId)) : ''))
-const rangeText = (r) => (r.from === r.to ? fullDate(r.from) : `${fullDate(r.from)} – ${fullDate(r.to)}`)
+// One stretch in full, like rent: "1 January 2027 – 1 February 2027"
+const rangeText = (r) => rangesText([r], false)
 const tenant = computed(() => (p.value ? rental.tenantById(p.value.tenantId) : null))
 const tenantName = computed(() => tenant.value?.name ?? 'Former tenant')
 const firstName = computed(() => tenantName.value.split(' ')[0])
@@ -62,7 +64,7 @@ const who = computed(() => {
   if (!p.value) return null
   if (auth.isTenant) return { label: 'Paid to', name: landlordName.value, sub: house.value, to: null }
   const t = tenant.value
-  const to = !t ? null : auth.isSuperadmin ? `/admin2026/tenants/${t.id}` : t.managedByLandlord ? `/landlord/managed/${t.id}` : t.propertyId ? `/landlord/tenants/${t.id}` : null
+  const to = !t ? null : auth.isSuperadmin ? `/admin2026/tenants/${t.id}` : t.propertyId ? `/landlord/tenants/${t.id}` : null
   const sub = auth.isSuperadmin ? [house.value, landlordName.value].filter(Boolean).join(' · ') : house.value
   return { label: 'Paid by', name: tenantName.value, sub, to }
 })
@@ -264,7 +266,7 @@ function back() {
             <div class="sheet overflow-hidden">
               <dl class="grid grid-cols-2 text-sm">
                 <div class="px-4 py-3.5 sm:px-5"><dt class="flex items-center gap-1.5 text-xs text-slate-500"><CalendarRange class="size-3.5" /> From</dt><dd class="mt-0.5 font-semibold text-slate-900" data-from>{{ runs.length ? fullDate(runs[0].from) : '—' }}</dd></div>
-                <div class="border-l border-slate-100 px-4 py-3.5 sm:px-5"><dt class="text-xs text-slate-500">To</dt><dd class="mt-0.5 font-semibold text-slate-900" data-to>{{ runs.length ? fullDate(runs.at(-1).to) : '—' }}</dd></div>
+                <div class="border-l border-slate-100 px-4 py-3.5 sm:px-5"><dt class="text-xs text-slate-500">To</dt><dd class="mt-0.5 font-semibold text-slate-900" data-to>{{ runs.length ? fullDate(dayAfter(runs.at(-1).to)) : '—' }}</dd></div>
               </dl>
               <p v-if="duration" class="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-sm text-slate-600 sm:px-5" data-how-long>
                 <CalendarDays class="size-4 shrink-0 text-slate-400" /> <span class="min-w-0 flex-1"><strong class="font-semibold text-slate-900">{{ duration }}</strong><template v-if="runs.length > 1"> in {{ runs.length }} parts: days already paid are skipped</template></span>

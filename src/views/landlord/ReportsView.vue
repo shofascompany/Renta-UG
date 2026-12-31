@@ -10,9 +10,10 @@ import { useAuthStore } from '@/stores/auth'
 import { downloadPDF, landlordOf } from '@/lib/pdfReport'
 import { useFilter } from '@/composables/useFilter'
 import { useRentAnalytics, compactUGX, longMonth } from '@/composables/useRentAnalytics'
-import { formatUGX, formatDate, formatPeriod } from '@/utils/format'
+import { formatUGX } from '@/utils/format'
 import { fullDate, coverText, utilityPaidWith } from '@/utils/utilityMonths'
 import { receiptNumber } from '@/lib/receiptImage'
+import { rentWindows, monthTime } from '@/utils/rentWindows'
 import AdminHeader from '@/components/admin/AdminHeader.vue'
 import Panel from '@/components/admin/Panel.vue'
 import KpiCard from '@/components/charts/KpiCard.vue'
@@ -113,7 +114,36 @@ async function downloadReport() {
   reportError.value = ''
   reportBusy.value = true
   try {
-    const rows = chargesIn(year).sort((x, y) => x.period.localeCompare(y.period) || tenantName(x.tenantId).localeCompare(tenantName(y.tenantId)))
+    // Each rent month: the days it was paid and the rental time those payments bought, the same dates as on their
+    // receipts (utils/rentWindows.js): it starts the day after the time before it ended (the first month of the rental
+    // time: on its own day) and ends on the day it ends
+    const windows = new Map()
+    const windowsOf = (tenantId) => {
+      if (!windows.has(tenantId)) {
+        windows.set(
+          tenantId,
+          rentWindows(
+            rental.tenantById(tenantId),
+            rental.receiptsByTenant.get(tenantId),
+            (id) => rental.paymentById(id),
+            (id) => rental.receiptsByPayment.get(id),
+          ),
+        )
+      }
+      return windows.get(tenantId)
+    }
+    const times = new Map(chargesIn(year).map((p) => [p.id, monthTime(rental.receiptsByPayment.get(p.id), windowsOf(p.tenantId))]))
+    const timeOf = (p) => times.get(p.id)
+    // The days it was paid ("3 Dec 2026, 20 Dec 2026" when paid in turns)
+    const paidDays = (p) => {
+      const at = timeOf(p).paidAt.length ? timeOf(p).paidAt : p.paidAt ? [p.paidAt] : []
+      return [...new Set(at.map((d) => fullDate(d, true)))].join(', ')
+    }
+    // Oldest payment first; months not paid yet by the day they were due
+    const sortDay = (p) => String(timeOf(p).paidAt[0] ?? p.paidAt ?? p.dueDate ?? '')
+    const rows = chargesIn(year).sort(
+      (x, y) => sortDay(x).localeCompare(sortDay(y)) || x.period.localeCompare(y.period) || tenantName(x.tenantId).localeCompare(tenantName(y.tenantId)),
+    )
     const billed = sum(rows, (p) => p.amount)
     const collected = sum(rows, (p) => p.amountPaid)
     // Money received during the year, by how it came in (from the receipts)
@@ -175,14 +205,14 @@ async function downloadReport() {
       ],
       empty: `No rent charges in ${year}.`,
       columns: [
-        { label: 'Month', value: (p) => formatPeriod(p.period) },
+        { label: 'Date of payment', value: paidDays },
         { label: 'Tenant', value: (p) => tenantName(p.tenantId) },
         { label: 'House', value: (p) => place(p.propertyId) },
         { label: 'Rent (UGX)', value: (p) => p.amount },
         { label: 'Paid (UGX)', value: (p) => p.amountPaid },
         { label: 'Balance (UGX)', value: (p) => p.balance },
-        { label: 'Due date', value: (p) => formatDate(p.dueDate) },
-        { label: 'Paid on', value: (p) => (p.paidAt ? formatDate(p.paidAt) : '') },
+        { label: 'Rental time starts on', value: (p) => (timeOf(p).start ? fullDate(timeOf(p).start, true) : ''), nowrap: true },
+        { label: 'Rental time ends on', value: (p) => (timeOf(p).to ? fullDate(timeOf(p).to, true) : ''), nowrap: true },
         { label: 'Method', value: (p) => p.method ?? '' },
         { label: 'Reference', value: (p) => p.reference ?? '' },
         { label: 'Status', value: (p) => STATUS[p.status] ?? p.status },

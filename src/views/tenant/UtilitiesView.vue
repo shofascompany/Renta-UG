@@ -6,7 +6,7 @@ import { useTenant } from '@/composables/useTenant'
 import { useFilter } from '@/composables/useFilter'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { now } from '@/lib/now'
-import { utilityState, fullDate, kampalaDay, perText } from '@/lib/utilities'
+import { utilityState, fullDate, dayAfter, kampalaDay, perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
 import TopTabs from '@/components/utilities/TopTabs.vue'
@@ -51,10 +51,10 @@ const owedCount = computed(() => items.value.filter((i) => i.owed).length)
 const waitingCount = computed(() => myPayments.value.filter((p) => p.status === 'pending').length)
 const TONE = { paid: 'st-paid', waiting: 'st-wait', due: 'st-due', later: 'st-later', off: 'st-off' }
 const ICON = { paid: Check, waiting: Clock, due: CircleAlert, later: CalendarDays, off: Pause }
-// Dates in full: "Paid up to 14 Jan 2027" (the last day paid), "From 1 Jan 2027"
+// Dates in full: "Paid up to 1 Feb 2027" (like rent: the day after the last day paid), "From 1 Jan 2027"
 function statusText(i) {
   const s = i.s
-  if (s.now === 'paid') return `Paid up to ${fullDate(s.upTo, true)}`
+  if (s.now === 'paid') return `Paid up to ${fullDate(dayAfter(s.upTo), true)}`
   if (s.now === 'waiting') return 'Waiting for your landlord'
   if (s.now === 'off') return 'Paused by your landlord'
   if (s.now === 'later') return `From ${fullDate(s.first, true)}`

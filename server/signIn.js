@@ -112,7 +112,8 @@ export function phoneStatus(p) {
   return p.role === 'landlord' || p.role === 'tenant' ? p.role : 'not_found'
 }
 
-// POST { email } → { tokenHash }: a landlord's first sign-in by email (no setup code for landlords)
+// POST { email } → { tokenHash }: a first sign-in by email, no setup code: a landlord registered by Renta UG, or a
+// tenant their landlord added with their email and gave app access (they then add their details and a password)
 export async function firstLoginByEmail(db, body) {
   const email = String(body?.email ?? '').trim().toLowerCase()
   if (!email) throw new HttpError(400, 'Enter your email.')
@@ -122,9 +123,9 @@ export async function firstLoginByEmail(db, body) {
     .eq('email', email)
     .maybeSingle()
   if (error) throw new HttpError(500, error.message)
-  if (!(profile?.role === 'landlord' && profile.active && profile.must_change_password)) {
-    throw new HttpError(400, 'Please enter your password.')
-  }
+  const landlord = profile?.role === 'landlord' && profile.active && profile.must_change_password
+  const tenant = profile?.role === 'tenant' && profile.must_change_password
+  if (!landlord && !tenant) throw new HttpError(400, 'Please enter your password.')
   return oneTimeSignIn(db, profile)
 }
 

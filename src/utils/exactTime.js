@@ -17,6 +17,6 @@ export const rentEnds = (t) => (!t?.leaseEnd ? null : t.leaseClock ? at(t.leaseE
 // The moment a subscription ends: the day after its last whole day, at its time of day
 export const subscriptionEnds = (until, clock) => (until ? at(until, clock || '00:00:00') + DAY_MS : null)
 
-// Days left: one is taken off each time 24 hours are complete (30 right after paying, 1 during the last 24 hours).
+// Days left: one is taken off each time 24 hours are complete (the days of the month right after paying a month, 1 during the last 24 hours).
 // 0 or less = it has ended: 0 in the first 24 hours after the end, then -1, -2… complete days since.
 export const daysLeftAt = (ends, now) => (ends === null ? null : ends > now ? Math.ceil((ends - now) / DAY_MS) : 0 - Math.floor((now - ends) / DAY_MS))

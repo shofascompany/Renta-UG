@@ -106,6 +106,14 @@ const UPDATE = [
   '81_property_agreements.sql',
   '82_calendar_rent_months.sql', // after 52, 55, 63 and 68: replaces their rent-time functions
   '83_four_banks.sql', // after 41, 68 and 69: up to four bank accounts
+  '84_utility_reminders.sql', // after 79: a daily reminder while a utility is not paid
+  '85_month_31_days.sql', // after 61, 68, 79 and 82, whose month functions it replaces (a month is 31 days)
+  '86_change_room.sql', // after 32 and 45 (admin_log, landlord_subscribed): move a tenant to another room
+  '87_landlord_alerts.sql', // after 63, 68, 79 and 85: important things reach the landlord's inbox and phone
+  '88_tenant_email_first_login.sql', // after 19: a tenant added with their email signs in the first time with it
+  '89_rent_calendar_months.sql', // after 82 and 85: rent months are calendar months again (30 Nov → 30 Dec), every tenant's dates counted again, once
+  '90_february_month_30_days.sql', // after 89: a month is never shorter than 30 days (through February: into March), every tenant's dates counted again, once
+  '91_paid_ahead_start_notice.sql', // after 82 and 90: replaces confirm_cash_payment; a payment made ahead tells the tenant when it starts
 ]
 const updateHeader = `-- ============================================================================
 -- Renta UG · update an EXISTING database (GENERATED, do not edit, run \`npm run db:bundle\`)

@@ -101,7 +101,7 @@ const cashFor = ref(null)
 const onCash = (r) => (msg.value = `Cash payment recorded. ${cashFor.value?.name || 'The landlord'} now runs until ${formatDate(r.until)}.`)
 
 const granting = ref(null)
-const grant = reactive({ days: 30, note: '' })
+const grant = reactive({ days: 31, note: '' })
 async function doGrant() {
   err.value = ''
   busyId.value = granting.value.id
@@ -110,7 +110,7 @@ async function doGrant() {
     await rental.loadLandlords()
     msg.value = `${granting.value.name} now runs until ${formatDate(until)}.`
     granting.value = null
-    Object.assign(grant, { days: 30, note: '' })
+    Object.assign(grant, { days: 31, note: '' })
   } catch (e) {
     err.value = e.message
   } finally {
@@ -257,7 +257,7 @@ const recent = computed(() => billing.payments.filter((p) => p.status !== 'pendi
               <p class="text-xs font-semibold tracking-wide text-slate-500 uppercase sm:col-span-2">Big scale</p>
               <div><label class="label" for="bs-bm">Monthly (UGX)</label><input id="bs-bm" v-model="form.bigMonthly" class="input tabular-nums" inputmode="numeric" /></div>
               <div><label class="label" for="bs-by">Yearly (12 months − {{ YEARLY_DISCOUNT }}%)</label><input id="bs-by" :value="formatUGX(yearlyFromMonthly(form.bigMonthly))" class="input tabular-nums bg-slate-100" readonly tabindex="-1" /></div>
-              <p class="text-xs text-slate-500 sm:col-span-2">You only type the monthly price. The yearly price is worked out for you: 12 months with a {{ YEARLY_DISCOUNT }}% discount. A month is 30 days, a year 360 days.</p>
+              <p class="text-xs text-slate-500 sm:col-span-2">You only type the monthly price. The yearly price is worked out for you: 12 months with a {{ YEARLY_DISCOUNT }}% discount. A month is 31 days, a year 12 months (372 days).</p>
             </div>
             <div class="sm:col-span-3"><label class="label" for="bs-u">Small scale covers up to (houses + rooms)</label><input id="bs-u" v-model="form.smallMaxUnits" class="input tabular-nums" inputmode="numeric" /></div>
             <div class="sm:col-span-3 grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
@@ -307,7 +307,7 @@ const recent = computed(() => billing.payments.filter((p) => p.status !== 'pendi
       <form v-if="granting" class="space-y-4" @submit.prevent="doGrant">
         <p class="text-sm text-slate-600">{{ granting.name || granting.email }} · covered until {{ formatDate(granting.sub.until) }}.</p>
         <div class="flex flex-wrap gap-2">
-          <button v-for="d in [7, 30, 90, 360]" :key="d" type="button" class="rounded-full px-3 py-1.5 text-xs font-semibold" :class="Number(grant.days) === d ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600'" @click="grant.days = d">{{ d }} days</button>
+          <button v-for="d in [7, 31, 93, 372]" :key="d" type="button" class="rounded-full px-3 py-1.5 text-xs font-semibold" :class="Number(grant.days) === d ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600'" @click="grant.days = d">{{ d }} days</button>
         </div>
         <div><label class="label" for="gd">Days</label><input id="gd" v-model="grant.days" class="input" inputmode="numeric" /></div>
         <div><label class="label" for="gn">Note (shown to the landlord)</label><input id="gn" v-model="grant.note" class="input" placeholder="e.g. Paid in cash at the office" maxlength="200" /></div>

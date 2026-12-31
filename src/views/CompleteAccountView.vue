@@ -7,15 +7,17 @@ import Logo from '@/components/Logo.vue'
 import GoogleSignInButton from '@/components/GoogleSignInButton.vue'
 import { googleButtonShown } from '@/lib/googleSignIn'
 import { PASSWORD_RULES, passwordProblem } from '@/lib/password'
+import { isPlaceholderEmail } from '@/lib/placeholderEmail'
 
-// Tenant's first sign-in after their landlord gave them app access (signed in with their phone):
-// step 1 add their email (typed, or from "Continue with Google"), step 2 choose a password. Then straight into the app.
+// Tenant's first sign-in after their landlord gave them app access (signed in with their phone, or with the email
+// their landlord added them with): step 1 their email (typed, from "Continue with Google", or already filled in when
+// they were added with it), step 2 choose a password. Then straight into the app.
 // With Google, Google is linked as the account is finished, so they can log in with it too.
 const auth = useAuthStore()
 const router = useRouter()
 
 const step = ref(1)
-const email = ref('')
+const email = ref(isPlaceholderEmail(auth.profile?.email) ? '' : String(auth.profile?.email ?? ''))
 const googleOk = googleButtonShown()
 const googleEmail = ref('') // the email Google gave (checked by the server)
 const googleBusy = ref(false)

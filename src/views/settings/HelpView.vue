@@ -110,10 +110,10 @@ const landlordTopics = computed(() => [
       {
         q: 'How do I add a tenant?',
         steps: [
-          'Open the house or room and tap Add tenant.',
-          'Type the tenant’s email or phone number. They add their own name and details later.',
-          'Tap Get connection code and give the tenant the 6-character code. It works for 20 minutes.',
-          'The tenant signs up in the app and enters the code. Their account is then linked to the room.',
+          'Open the house or room (or Tenants) and tap Add tenant.',
+          'Type the tenant’s phone number or email, then tap Add tenant.',
+          'Renta asks: do you want to connect them to their app? Now: they can sign in straight away with that phone number or email, and the first time they add their details and choose a password. Later: connect them any time from their page. No need: a tenant without a smartphone, you record their payments for them.',
+          'Or tap Get connection code instead and give the tenant the 6-character code. It works for 20 minutes.',
         ],
       },
       {
@@ -122,12 +122,12 @@ const landlordTopics = computed(() => [
       },
       {
         q: 'My tenant has no smartphone.',
-        a: ['Add them as managed by you. You record their payments and they still get their rent recorded. If they get a smartphone later, give them app access from their room: they sign in with their phone number and create a password.'],
+        a: ['Add them and choose No need when asked about connecting them to the app. They appear under Tenants with everyone else: you record their payments and send them receipts. If they get a smartphone later, open their page and tap Connect tenant: they sign in with their phone number or email and create a password.'],
       },
       {
         q: 'How do I keep a tenant’s tenancy agreement?',
         steps: [
-          'Open the tenant’s page (for a tenant without a smartphone: Managed accounts → their account).',
+          'Open the tenant’s page (Tenants → the tenant).',
           'Under Tenancy agreement tap Upload: the camera opens. Take a photo of each page (up to 10), or tap the photos icon at the bottom right to choose them from the phone. Then tap the stack of photos at the bottom left.',
           'Check each page is clear (swipe to see the next one), then tap Upload: the pages are saved as one PDF. Only you and that tenant can open it, for their whole stay.',
           'To change or delete it later, open the agreement and tap ⋮ next to the zoom buttons.',
@@ -139,6 +139,15 @@ const landlordTopics = computed(() => [
           'Yes. Open the house (or the rental) under Properties and upload it under Tenancy agreement, the same way. Every tenant of that house, or of every room in that rental, then sees it, including tenants you add later.',
           'A tenant who needs a different one: open their page and tap Change for them. Only that tenant gets the new one. Delete theirs to give them the house’s agreement again.',
         ],
+      },
+      {
+        q: 'How do I move a tenant to another room?',
+        steps: [
+          'Open the tenant’s page (Tenants → the tenant) and tap Change next to Lives in.',
+          'The card shows the room they live in now. Choose the empty house or room to move them to: you see its rent next to it.',
+          'Tap Confirm move. The old room becomes empty and the tenant gets a notification.',
+        ],
+        a: ['It stays the same tenancy: their paid time, payments and receipts stay with them. Rent months already recorded keep their rent; the next ones are the new room’s rent.'],
       },
       {
         q: 'A tenant wants to leave.',
@@ -175,7 +184,10 @@ const landlordTopics = computed(() => [
         q: 'How does rental time work?',
         a: [
           'You choose the date of the first payment: the tenant’s first month starts that day. Each month paid adds one month from where the last one ended.',
-          'A month runs to the same date of the next month: paid on 30 June for 1 month, it ends on 30 July; for 6 months, on 30 December. A month that starts on a date the next month does not have ends on that month’s last day (31 January → 28 February), and the month after is back on the 31st.',
+          'A month runs to the same date of the next month, from the day the tenant pays or from the day their last paid month ended: paid on 1 January for 1 month, it runs to 1 February; paid on 30 November, to 30 December. A month that starts on a date the next month does not have ends on that month’s last day (31 March → 30 April), and the month after is back on the 31st.',
+          'A month is never shorter than 30 days: a month through February is 30 days and runs into March (from 10 February to 12 March), and the months after run on from there (to 12 April, then 12 May).',
+          'Each month starts the day after the one before it ended: after a month that ends on 10 February, the next starts on 11 February. The first month starts on the day of the first payment.',
+          'A tenant’s page shows their current payment: money that paid two months is one payment, from the day its first month starts to the day its last month ends. A payment made while days are still left shows below it as Paid ahead: it starts the day after the current one ends, then it becomes the current payment, and the tenant gets a notification that day.',
           'If a tenant pays late, the late days are “debt days”: the new month still ends one month after the old end.',
           'Part payments buy days: half a month’s rent gives half the days of that month. The rest stays as a balance; once the month is paid in full it counts as the whole month.',
         ],
@@ -208,9 +220,9 @@ const tenantTopics = computed(() => [
         ],
       },
       {
-        q: 'My landlord gave me app access with my phone number.',
+        q: 'My landlord gave me app access with my phone number or email.',
         steps: [
-          'On the sign-in page, type your phone number and tap Continue.',
+          'On the sign-in page, type that phone number or email and tap Continue.',
           'Add your email: type it, or tap Continue with Google to use your Google email (you can then log in with Google too).',
           'Create your password. That’s it.',
         ],
@@ -242,7 +254,10 @@ const tenantTopics = computed(() => [
       },
       {
         q: 'Can I pay for several months at once?',
-        a: ['Yes. Use Recharge to pay any unpaid rent plus up to 12 months ahead. Each month adds a full month to your rental time.'],
+        a: [
+          'Yes. Use Recharge to pay any unpaid rent plus up to 12 months ahead. Each month adds a full month to your rental time.',
+          'If you pay while you still have days left, your new payment starts the day after your current one ends. You get a notification the day it starts.',
+        ],
       },
       {
         q: 'Can I pay part of my rent?',
@@ -270,7 +285,7 @@ const tenantTopics = computed(() => [
         q: 'What is rental time?',
         a: [
           'The period your rent covers. It starts on the day of your first payment and grows by one month for every month you pay. Your dashboard shows the days left.',
-          'A month runs to the same date of the next month: paid on 30 June for 1 month, your rent runs to 30 July; for 6 months, to 30 December.',
+          'Your month runs to the same date of the next month, from the day you pay or from the day your last paid month ended: paid on 1 December for 1 month, your rent runs to 1 January; paid on 30 November, to 30 December.',
         ],
       },
       {
@@ -279,7 +294,7 @@ const tenantTopics = computed(() => [
       },
       {
         q: 'Where are my receipts?',
-        a: ['On the Payments page. Every confirmed payment has a receipt you can open and save as an image.'],
+        a: ['On the Payments page. Every confirmed payment has a receipt you can open and save as an image.', 'On a tenant’s page, tap Payments (or Recent months), then the payment: its page opens with the receipt to download or send on WhatsApp.'],
       },
     ],
   },
@@ -391,7 +406,7 @@ const shown = computed(() => {
                 <span class="step-num">{{ n + 1 }}</span><span>{{ s }}</span>
               </li>
             </ol>
-            <p v-for="(para, n) in i.a ?? []" :key="n" :class="n && 'mt-2'">{{ para }}</p>
+            <p v-for="(para, n) in i.a ?? []" :key="n" :class="(n || i.steps) && 'mt-2'">{{ para }}</p>
           </div>
         </details>
       </div>

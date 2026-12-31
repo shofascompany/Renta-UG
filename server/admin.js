@@ -147,37 +147,50 @@ export async function giveTenantAppAccess(db, landlordId, tenantId) {
   }
   const { data: t, error } = await db
     .from('tenants')
-    .select('id, landlord_id, user_id, property_id, full_name, phone')
+    .select('id, landlord_id, user_id, property_id, full_name, phone, email')
     .eq('id', tenantId)
     .maybeSingle()
   check(error)
   if (!t || t.landlord_id !== landlordId) throw new HttpError(404, 'Tenant not found.')
   if (!t.property_id) throw new HttpError(400, 'This tenant is not renting a house right now.')
   if (t.user_id) throw new HttpError(400, 'This tenant already has app access.')
-  if (!phoneKey(t.phone)) throw new HttpError(400, "Add the tenant's phone number first. They sign in with it.")
+  // They sign in with their phone number, or with the email their landlord added them with
+  const ownEmail = t.email && !isPlaceholderEmail(t.email) ? String(t.email).trim().toLowerCase() : null
+  const hasPhone = Boolean(phoneKey(t.phone))
+  if (!hasPhone && !ownEmail) throw new HttpError(400, "Add the tenant's phone number or email first. They sign in with it.")
 
-  // The phone number must not already belong to another account
-  const { data: others, error: oErr } = await db.from('profiles').select('id, phone').not('phone', 'is', null)
-  check(oErr)
-  if ((others ?? []).some((p) => phoneKey(p.phone) === phoneKey(t.phone))) {
-    throw new HttpError(400, 'This phone number is already used by another Renta account.')
+  // The phone number and the email must not already belong to another account (they then connect with a code instead)
+  if (hasPhone) {
+    const { data: others, error: oErr } = await db.from('profiles').select('id, phone').not('phone', 'is', null)
+    check(oErr)
+    if ((others ?? []).some((p) => phoneKey(p.phone) === phoneKey(t.phone))) {
+      throw new HttpError(409, 'This phone number is already used by another Renta account.')
+    }
+  }
+  if (ownEmail) {
+    const { data: taken, error: eErr } = await db.from('profiles').select('id').ilike('email', ownEmail).limit(1)
+    check(eErr)
+    if (taken?.length) throw new HttpError(409, 'This email is already used by another Renta account.')
   }
 
-  const email = `tenant-${t.id}@${PHONE_ONLY_EMAIL_DOMAIN}`
+  const email = ownEmail ?? `tenant-${t.id}@${PHONE_ONLY_EMAIL_DOMAIN}`
   const { data: created, error: cErr } = await db.auth.admin.createUser({
     email,
     password: placeholderPassword(), // never used: they set their own on first sign-in
     email_confirm: true,
     user_metadata: { full_name: t.full_name },
   })
-  if (cErr) throw new HttpError(400, cErr.message)
+  if (cErr) {
+    const dup = /already|registered|exists/i.test(cErr.message)
+    throw new HttpError(dup ? 409 : 400, dup ? 'This email is already used by another Renta account.' : cErr.message)
+  }
   const userId = created.user.id
 
   const { error: pErr } = await db.from('profiles').upsert({
     id: userId,
     email,
     full_name: t.full_name,
-    phone: t.phone,
+    phone: hasPhone ? t.phone : null,
     role: 'tenant',
     must_change_password: true,
   })
@@ -186,19 +199,20 @@ export async function giveTenantAppAccess(db, landlordId, tenantId) {
     check(pErr)
   }
 
-  // Link the login to the tenant record: no connection code needed. They stay "no smartphone" until they have
-  // registered (completeTenantAccount switches them over).
+  // Link the login to the tenant record: no connection code needed. Until they have registered, their landlord runs
+  // the account (managed, "invited, not registered yet"), with or without a smartphone; completeTenantAccount (and
+  // their first visit, database/57) switches them over.
   const { error: lErr } = await db
     .from('tenants')
-    .update({ user_id: userId, connect_code: null, connect_code_expires_at: null })
+    .update({ user_id: userId, managed_by_landlord: true, connect_code: null, connect_code_expires_at: null })
     .eq('id', t.id)
   if (lErr) {
     await db.auth.admin.deleteUser(userId)
     check(lErr)
   }
-  // No setup code: their first sign-in with this phone number goes straight to creating a password
+  // No setup code: their first sign-in with this phone number or email goes straight to creating a password
   await db.from('setup_codes').delete().eq('user_id', userId)
-  return { ok: true, phone: t.phone }
+  return { ok: true, phone: hasPhone ? t.phone : null, email: ownEmail, signInWith: hasPhone ? t.phone : ownEmail }
 }
 
 // Tenant's first sign-in (after app access was given): add their email and choose a password.

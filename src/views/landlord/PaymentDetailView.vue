@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft, Banknote, Smartphone, ImageDown, Loader2, MessageCircle, HandCoins, RotateCcw, CheckCircle2, ChevronRight,
-  Hash, StickyNote, CalendarRange, CircleAlert,
+  Hash, StickyNote, CalendarRange, CircleAlert, Pencil,
 } from '@lucide/vue'
 import { useRentalStore } from '@/stores/rental'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
@@ -11,14 +11,18 @@ import { askConfirm } from '@/composables/useConfirm'
 import { paymentOf, cashRecordOf } from '@/utils/paymentGroups'
 import { formatUGX, formatDate, formatPeriod, dayOf } from '@/utils/format'
 import { addDays, daysBetween, durationText, isoDay, partsText } from '@/utils/rentCycle'
+import { coveredText } from '@/lib/receiptImage'
+import { monthTime } from '@/utils/rentWindows'
 import { scrollPageTo } from '@/lib/pageScroll'
 import RecordPaymentModal from '@/components/RecordPaymentModal.vue'
+import EditPaymentModal from '@/components/EditPaymentModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 // One tenant's rent month as a full page: the month, then every payment made towards it, each one WHOLE: its total,
 // every month it paid with the dates each one covers, the day its rental time starts and its final date, the debt days
-// it paid first. Its receipt (download or WhatsApp) and Reverse payment, which takes the whole payment back
-// (database/63). Opened from Payments (a rent month) and Transactions (?receipt= shows that payment first).
+// it paid first. Its receipt (download or WhatsApp), Edit (a tenant without a smartphone: what each month got) and
+// Reverse payment, which takes the whole payment back (database/63). Opened from Payments (a rent month), Transactions
+// and the tenant's page (?receipt= shows that payment first).
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
@@ -34,13 +38,17 @@ const house = computed(() => (charge.value && rental.propertyById(charge.value.p
 const tenantLink = computed(() => {
   const t = tenant.value
   if (!t) return charge.value ? `/landlord/properties/${charge.value.propertyId}` : '/landlord/tenants'
-  return t.managedByLandlord ? `/landlord/managed/${t.id}` : t.propertyId ? `/landlord/tenants/${t.id}` : `/landlord/properties/${charge.value.propertyId}`
+  return t.propertyId ? `/landlord/tenants/${t.id}` : `/landlord/properties/${charge.value.propertyId}`
 })
 const plan = computed(() => (charge.value ? instalmentsFor(charge.value.id) : null))
 const onlyMonth = computed(() => route.query.only === 'month')
 const periodOf = (paymentId) => rental.paymentById(paymentId)?.period ?? ''
 // The rental time each receipt bought, worked back from the day the rent ends now
 const windows = computed(() => (charge.value ? windowsFor(charge.value.tenantId) : new Map()))
+// This month's rental time: the day it starts and the day it ends, as on its receipts and the General report
+// (the first month, paid on 1 January → 1 January to 1 February; the next → 2 February to 3 March, 30 days through
+// February). Not paid yet: none.
+const monthSpan = computed(() => (charge.value ? monthTime(rental.receiptsByPayment.get(charge.value.id), windows.value) : null))
 
 // Every payment towards this month, newest first, each one whole (every month it paid)
 const payments = computed(() => {
@@ -60,8 +68,10 @@ const payments = computed(() => {
       const months = p.receipts.map((r) => ({ id: r.id, period: periodOf(r.paymentId), amount: r.amount, window: windows.value.get(r.id) ?? null, here: r.paymentId === props.id }))
       const ws = months.map((m) => m.window).filter(Boolean)
       const from = ws.length ? ws.map((w) => w.from).sort()[0] : null
-      // The first day it pays for, the same as on the receipt: a top-up starts the day after the time before it ended
-      const start = ws.length ? ws.slice().sort((a, b) => a.from.localeCompare(b.from))[0].start ?? from : null
+      // The first day it pays for, the same as on the receipt: the day after the time before it ended (the first
+      // payment of the rental time: its own day). Time of no days does not count.
+      const timed = ws.filter((w) => w.days > 0)
+      const start = ws.length ? (timed.length ? timed : ws).slice().sort((a, b) => a.from.localeCompare(b.from))[0].start ?? from : null
       const to = ws.length ? ws.map((w) => w.to).sort().at(-1) : null
       const days = ws.reduce((s, w) => s + w.days, 0)
       // Time that started before the day it was paid: debt days, paid first
@@ -71,7 +81,7 @@ const payments = computed(() => {
         ...p, months, from, start, to, days, debt, added: days - debt,
         // The rent months it gave time to: a month given all its days reads "1 month" (partsText)
         parts: ws.map((w) => ({ days: w.days, len: w.len })),
-        // The day the added time starts (after the debt days): months are counted as calendar months from it
+        // The day the added time starts (after the debt days)
         addedFrom: from && debt ? isoDay(addDays(new Date(`${from}T12:00:00`), debt)) : from,
         cash: cashRecordOf(p, rental.cash_payments),
         here: months.find((m) => m.here)?.amount ?? 0,
@@ -93,6 +103,12 @@ const daysWord = (n) => `${n} day${n === 1 ? '' : 's'}`
 
 // ── Record a payment (the month is not paid in full) ──
 const recordOpen = ref(false)
+
+// ── Edit: a payment of a tenant without a smartphone can be corrected, one month's part at a time (database/55) ──
+const canEdit = computed(() => tenant.value?.managedByLandlord === true)
+const editing = ref(null)
+const editOpen = computed({ get: () => Boolean(editing.value), set: (v) => !v && (editing.value = null) })
+const editMonth = (m) => (editing.value = rental.payment_receipts.find((r) => r.id === m.id) ?? null)
 
 // ── Reverse: the whole payment, after asking ──
 const done = ref('')
@@ -148,7 +164,7 @@ onMounted(async () => {
 <template>
   <div class="mx-auto max-w-3xl">
     <button type="button" class="mb-4 inline-flex items-center gap-1.5 py-1 text-sm font-medium text-slate-500 hover:text-slate-900" @click="back">
-      <ArrowLeft class="size-4" /> Payments
+      <ArrowLeft class="size-4" /> Back
     </button>
 
     <!-- Reversed just now -->
@@ -168,7 +184,7 @@ onMounted(async () => {
         <p class="mt-1 text-sm text-white/85">
           <template v-if="charge.status === 'paid'">Rent paid in full{{ charge.paidAt ? ` on ${formatDate(charge.paidAt)}` : '' }}</template>
           <template v-else-if="charge.amountPaid">Still owed · {{ formatUGX(charge.amountPaid) }} of {{ formatUGX(charge.amount) }} paid</template>
-          <template v-else>Owed · due {{ formatDate(charge.dueDate) }}</template>
+          <template v-else>Owed · nothing paid yet</template>
         </p>
         <div class="mt-5 flex items-center gap-3 rounded-2xl p-3 pd-glass">
           <span class="flex size-10 shrink-0 items-center justify-center rounded-xl pd-glass text-sm font-bold">{{ initials }}</span>
@@ -220,7 +236,12 @@ onMounted(async () => {
                 </p>
                 <p v-if="m.window" class="mt-0.5 text-xs text-slate-500 tabular-nums">{{ range(m.window) }} · {{ partsText([m.window]) }}</p>
               </div>
-              <p class="shrink-0 text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(m.amount) }}</p>
+              <div class="shrink-0 text-right">
+                <p class="text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(m.amount) }}</p>
+                <button v-if="canEdit" type="button" class="pd-edit mt-1.5" :aria-label="`Edit the payment for ${formatPeriod(m.period)}`" data-edit-payment @click="editMonth(m)">
+                  <Pencil class="size-3.5" /> Edit
+                </button>
+              </div>
             </li>
           </ul>
 
@@ -273,13 +294,17 @@ onMounted(async () => {
             <div class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Rent</dt><dd class="font-medium text-slate-900 tabular-nums">{{ formatUGX(charge.amount) }}</dd></div>
             <div class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Paid so far</dt><dd class="font-medium text-slate-900 tabular-nums">{{ formatUGX(charge.amountPaid) }}</dd></div>
             <div v-if="charge.balance" class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Still owed</dt><dd class="font-semibold tabular-nums" :class="charge.status === 'overdue' ? 'text-red-600' : 'text-amber-700'">{{ formatUGX(charge.balance) }}</dd></div>
-            <div class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Due</dt><dd class="font-medium text-slate-900">{{ formatDate(charge.dueDate) }}</dd></div>
+            <template v-if="monthSpan?.from">
+              <div class="flex justify-between gap-3 px-4 py-3 sm:px-5" data-month-starts><dt class="text-slate-500">Rental time starts on</dt><dd class="font-medium text-slate-900">{{ formatDate(monthSpan.start) }}</dd></div>
+              <div class="flex justify-between gap-3 px-4 py-3 sm:px-5" data-month-ends><dt class="text-slate-500">Rental time ends on</dt><dd class="font-medium text-slate-900">{{ formatDate(monthSpan.to) }}</dd></div>
+            </template>
+            <div v-else class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Rental time</dt><dd class="font-medium text-slate-900">Starts when it is paid</dd></div>
             <div v-if="charge.paidAt" class="flex justify-between gap-3 px-4 py-3 sm:px-5"><dt class="text-slate-500">Paid in full on</dt><dd class="font-medium text-slate-900">{{ formatDate(charge.paidAt) }}</dd></div>
           </dl>
           <div v-if="plan && plan.rows.length" class="border-t border-slate-100 px-4 py-4 sm:px-5">
             <div class="flex items-baseline justify-between gap-3 text-xs">
               <p class="font-semibold tracking-[0.12em] text-slate-400 uppercase">{{ plan.rows.length > 1 ? `Paid in ${plan.rows.length} payments` : 'Rental time of this month' }}</p>
-              <p class="font-semibold text-brand-700">{{ plan.days }} of {{ plan.len }} days</p>
+              <p class="font-semibold text-brand-700">{{ coveredText(plan.days, plan.len) }}</p>
             </div>
             <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
               <span class="block h-full rounded-full bg-gradient-to-r from-teal-400 to-teal-700" :style="{ width: `${Math.min(100, Math.round((plan.paid / plan.rent) * 100))}%` }" />
@@ -295,6 +320,7 @@ onMounted(async () => {
         </button>
       </div>
       <RecordPaymentModal v-if="tenant?.propertyId" :model-value="recordOpen" :tenant-id="charge.tenantId" :preset-amount="charge.amountPaid ? charge.balance : 0" @update:model-value="recordOpen = $event" />
+      <EditPaymentModal v-if="canEdit" v-model="editOpen" :receipt="editing" />
     </template>
 
     <!-- The month is gone (its only payment was reversed), or the link is old -->
@@ -333,7 +359,9 @@ html.dark .pd-here { background: rgb(45 212 191 / 0.08); }
 .pd-mini { display: inline-flex; height: 2.5rem; align-items: center; gap: 0.4rem; border-radius: 0.9rem; padding: 0 0.9rem; font-size: 0.8125rem; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50); }
 .pd-mini-wa { color: #128c4a; background: #e8f8ef; }
 html.dark .pd-mini-wa { color: #4ade80; background: rgb(74 222 128 / 0.1); }
-.pd-mini:active, .rev-btn:active { transform: scale(0.97); }
+.pd-mini:active, .rev-btn:active, .pd-edit:active { transform: scale(0.97); }
+/* Edit a month's part of a payment (a tenant without a smartphone) */
+.pd-edit { display: inline-flex; height: 1.9rem; align-items: center; gap: 0.3rem; border-radius: 0.7rem; padding: 0 0.65rem; font-size: 0.75rem; font-weight: 600; color: var(--color-brand-700); background: var(--color-brand-50); }
 /* Reverse: red, never the main button */
 .rev-btn { display: inline-flex; height: 2.75rem; align-items: center; justify-content: center; gap: 0.45rem; border-radius: 0.95rem; padding: 0 1rem; font-size: 0.875rem; font-weight: 600; color: #b91c1c; background: #fef2f2; box-shadow: inset 0 0 0 1px #fecaca; margin-left: auto; }
 .rev-btn.w-full { margin-left: 0; }

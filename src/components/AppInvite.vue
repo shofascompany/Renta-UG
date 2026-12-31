@@ -96,7 +96,8 @@ function removeAccess() {
   })
 }
 
-// The whole message: a welcome, what Renta UG is for, the link, and the number to log in with
+// The whole message: a welcome, what Renta UG is for, the link, and the number (or, added with only an email, the
+// email) to log in with
 const text = computed(() =>
   [
     'Welcome',
@@ -106,7 +107,7 @@ const text = computed(() =>
     'Click on the link and explore Renta UG:',
     LINK,
     '',
-    `Phone number to log in with: ${prettyPhone(t.value?.phone)}`,
+    t.value?.phone ? `Phone number to log in with: ${prettyPhone(t.value.phone)}` : `Email to log in with: ${t.value?.email ?? ''}`,
   ].join('\n'),
 )
 </script>
@@ -121,7 +122,7 @@ const text = computed(() =>
     <p v-if="error" class="form-error mt-3" role="alert">{{ error }}</p>
     <p v-else-if="invite" class="mt-2.5 flex items-start gap-1.5 text-xs leading-relaxed text-slate-500">
       <LockKeyhole class="mt-0.5 size-3.5 shrink-0" />
-      <span>The link is {{ LINK.replace('https://', '') }}. It opens on any phone, with nothing to install. Their number is in the message.</span>
+      <span>The link is {{ LINK.replace('https://', '') }}. It opens on any phone, with nothing to install. Their {{ t?.phone ? 'number' : 'email' }} is in the message.</span>
     </p>
   </div>
   <div v-else-if="t?.userId" class="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800" data-app-card>

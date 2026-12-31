@@ -11,7 +11,7 @@ import { whatsappDigits } from '@/lib/phone'
 import { NETWORKS, NETWORK_IDS, prettyPhone, validUgPhone, sendCodeOf, canOpenUssd, dialHref, sendSteps } from '@/lib/networks'
 import {
   utilityState, takeDays, mostToPay, daysFor, amountForDays, durationText, rangesText, rangesOf, frequencyOf, perText, fullDate,
-  utilityPaymentLink,
+  dayAfter, utilityPaymentLink,
 } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import BaseModal from '@/components/BaseModal.vue'
@@ -133,7 +133,7 @@ const amountError = computed(() => {
   if (!days.value) return `${formatUGX(amount.value)} does not pay for one day of ${u.value.name}. Enter at least ${formatUGX(amountForDays(u.value, 1))}.`
   if (take.value?.tooFar) {
     return most.value?.days
-      ? `That pays up to ${fullDate(take.value.last)}, more than a year ahead. The most you can pay now is ${formatUGX(most.value.amount)}.`
+      ? `That pays up to ${fullDate(dayAfter(take.value.last))}, more than a year ahead. The most you can pay now is ${formatUGX(most.value.amount)}.`
       : `You have paid ${u.value.name} a year ahead. That is the most for now.`
   }
   return ''

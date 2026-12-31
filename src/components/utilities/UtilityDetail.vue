@@ -4,15 +4,16 @@ import { Smartphone, Landmark, Banknote, Users, CalendarDays, Clock, Check, Circ
 import { useRentalStore } from '@/stores/rental'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { now } from '@/lib/now'
-import { utilityState, kampalaMonth, payersText, fullDate, rangesText, durationText, frequencyOf, perText } from '@/lib/utilities'
+import { utilityState, kampalaMonth, payersText, fullDate, dayAfter, rangesText, durationText, frequencyOf, perText } from '@/lib/utilities'
 import { formatUGX } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
 import UtilityIcon from './UtilityIcon.vue'
 import UtilityPaymentRow from './UtilityPaymentRow.vue'
 
 // Everything about one utility: where each tenant stands today (paid up, waiting, not paid), every payment with its
-// receipt (tap one → its own page), and its settings. The landlord's page adds its own buttons around it; the main
-// admin only reads. Dates are in full, with the year: "Paid up to 14 Jan 2027", "Owed from 1 October 2026".
+// receipt (tap one → its own page), and its settings. The landlord's page adds its menu above it and its Record a
+// payment button under the first card (slot "actions"); the main admin only reads. Dates are in full, with the year:
+// "Paid up to 1 Feb 2027" (like rent: the day after the last day paid), "Owed from 1 October 2026".
 const props = defineProps({ utility: { type: Object, required: true } })
 const rental = useRentalStore()
 
@@ -87,6 +88,9 @@ async function downloadOnce(p) {
       <p v-if="u.note" class="mt-3 flex items-start gap-2 rounded-2xl bg-white/70 px-3 py-2 text-sm text-slate-700"><StickyNote class="mt-0.5 size-4 shrink-0 text-slate-400" /> {{ u.note }}</p>
     </section>
 
+    <!-- Right under the first card: the landlord's page puts its Record a payment button here (the main admin's has none) -->
+    <slot name="actions" />
+
     <!-- The numbers -->
     <div class="rise grid grid-cols-2 gap-2.5 sm:grid-cols-4" style="--d: 40ms">
       <div class="ud-stat">
@@ -134,7 +138,7 @@ async function downloadOnce(p) {
               </p>
             </div>
             <div class="shrink-0 text-right">
-              <p v-if="r.s.now === 'paid'" class="ud-pill ud-pill-paid">Paid up to {{ fullDate(r.s.upTo, true) }}</p>
+              <p v-if="r.s.now === 'paid'" class="ud-pill ud-pill-paid">Paid up to {{ fullDate(dayAfter(r.s.upTo), true) }}</p>
               <p v-else-if="r.s.now === 'waiting'" class="ud-pill ud-pill-wait">Waiting</p>
               <p v-else-if="r.s.now === 'due'" class="ud-pill ud-pill-due">Not paid</p>
               <p v-else-if="r.s.now === 'off'" class="ud-pill">Paused</p>

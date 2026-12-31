@@ -267,7 +267,7 @@ function googleLink({ email: addr }) {
         </div>
 
         <p v-if="firstLogin" class="text-sm text-slate-600">
-          <template v-if="tenantFirst">Welcome to Renta! Your landlord has set up your account. Next, add your email and create your password.</template>
+          <template v-if="tenantFirst">Welcome to Renta! Your landlord has set up your account. Next, add your details and create your password.</template>
           <template v-else>Welcome to Renta! After this first sign-in you'll create your own password.</template>
         </p>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>

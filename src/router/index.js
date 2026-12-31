@@ -104,10 +104,14 @@ const routes = [
       { path: 'rentals/:id', name: 'landlord-rental', component: () => import('@/views/landlord/RentalDetailView.vue'), props: true },
       { path: 'earnings', name: 'landlord-earnings', component: () => import('@/views/landlord/EarningsView.vue') },
       { path: 'revenue', name: 'landlord-revenue', component: () => import('@/views/landlord/RevenueView.vue') },
-      { path: 'managed', name: 'landlord-managed', component: () => import('@/views/landlord/ManagedView.vue') },
-      { path: 'managed/:id', name: 'landlord-managed-account', component: () => import('@/views/landlord/ManagedAccountView.vue'), props: true },
+      // Tenants without a smartphone are on the Tenants pages with everyone else (older links still work)
+      { path: 'managed', redirect: (to) => ({ path: '/landlord/tenants', query: { ...to.query, show: 'managed' } }) },
+      { path: 'managed/:id', redirect: (to) => ({ path: `/landlord/tenants/${to.params.id}`, query: to.query }) },
       { path: 'tenants', name: 'landlord-tenants', component: () => import('@/views/landlord/TenantsView.vue') },
       { path: 'tenants/:id', name: 'landlord-tenant', component: () => import('@/views/landlord/TenantView.vue'), props: true, meta: { focus: true } },
+      // A tenant's Recent months and Payments, every one, each opening its own page (the two buttons on their page)
+      { path: 'tenants/:id/months', name: 'landlord-tenant-months', component: () => import('@/views/landlord/TenantHistoryView.vue'), props: (to) => ({ id: to.params.id, kind: 'months' }), meta: { focus: true } },
+      { path: 'tenants/:id/payments', name: 'landlord-tenant-payments', component: () => import('@/views/landlord/TenantHistoryView.vue'), props: (to) => ({ id: to.params.id, kind: 'payments' }), meta: { focus: true } },
       { path: 'records', name: 'landlord-records', component: () => import('@/views/landlord/RecordsView.vue') },
       { path: 'payments', name: 'landlord-payments', component: () => import('@/views/landlord/PaymentsView.vue') },
       // One rent month and the payments towards it, as a full page (receipt, WhatsApp, Reverse payment)

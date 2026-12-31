@@ -112,7 +112,7 @@ const planLabel = computed(() => {
 })
 const meter = computed(() => {
   if (!s.value.active || s.value.exempt) return 0
-  const total = s.value.plan === 'yearly' ? 360 : 30
+  const total = s.value.plan === 'yearly' ? 372 : 31
   return Math.max(4, Math.min(100, Math.round((s.value.daysLeft / total) * 100)))
 })
 
@@ -143,8 +143,8 @@ const addDays = (iso, n) => {
 }
 const period = computed(() => {
   const start = s.value.active && s.value.until ? s.value.until : today()
-  // A subscription month is 30 days; a year is 12 of them, 360 days (same as database/68)
-  return { start, end: addDays(start, 30 * months.value) }
+  // A subscription month is 31 days; a year is 12 of them, 372 days (same as database/85)
+  return { start, end: addDays(start, 31 * months.value) }
 })
 
 // ── 2. Line to pay to ──
@@ -256,7 +256,7 @@ const paid = computed(() => {
     used: p.periodStart > t ? 0 : used,
     left: s.value.ends ? s.value.daysLeft : Math.max(0, daysBetween(t, p.periodEnd)),
     pct: p.periodStart > t ? 0 : Math.round((used / total) * 100),
-    length: p.months === 12 ? '1 year (360 days)' : `${p.months} month${p.months === 1 ? '' : 's'} (${p.months * 30} days)`,
+    length: p.months === 12 ? '1 year' : `${p.months} month${p.months === 1 ? '' : 's'}`,
     ahead,
   }
 })

@@ -194,8 +194,8 @@ const map = {
     balance: r.status === 'paid' ? 0 : Number(r.amount) - Number(r.amount_paid ?? 0), // still owed
     // Rental time this month has given (database/52): part payments give days, a full month a month
     creditedDays: Number(r.credited_days ?? 0),
-    // How many days this rent month is (database/82: a calendar month, 28 to 31), fixed once it gives time. null: not
-    // yet, or a month counted before calendar months (30 days)
+    // How many days this rent month is (database/82 and 89: a calendar month, 28 to 31), fixed once it gives time.
+    // null: not yet, or a month counted before calendar months (30 days)
     monthDays: r.month_days == null ? null : Number(r.month_days),
     monthCredited:
       r.month_credited ?? (r.status === 'paid' || (Number(r.amount) > 0 && Number(r.amount_paid ?? 0) * 10 >= Number(r.amount) * 6)),
@@ -256,7 +256,7 @@ const map = {
     id: r.id,
     landlordId: r.landlord_id,
     name: r.name,
-    amount: Number(r.amount), // for one period: a day, a week, a month (30 days)… (frequency)
+    amount: Number(r.amount), // for one period: a day, a week, a month (31 days)… (frequency)
     frequency: r.frequency ?? 'monthly', // daily | weekly | monthly | quarterly | half_yearly | yearly
     methods: r.methods ?? ['mobile_money', 'cash'], // the ways tenants may pay: mobile_money | bank | cash
     rentalIds: r.rental_ids ?? [], // who pays: these rentals' rooms and these houses (both empty = every tenant)
@@ -897,6 +897,8 @@ export const useRentalStore = defineStore('rental', {
           this.queueReload(table)
           if (table === 'payments') this.queueReload('payment_receipts') // receipts change with payments
           if (table === 'payments' || table === 'cash_payments') this.queueReload('tenants') // rental time moves with payments
+          // A tenant moved to another room (database/86): their room, its rental, utilities and agreement come with it
+          if (table === 'tenants' && useAuthStore().isTenant) this.queueReload('properties', 'rentals', 'utilities', 'property_agreements')
         })
       }
       if (useAuthStore().isSuperadmin) {
@@ -1207,6 +1209,20 @@ export const useRentalStore = defineStore('rental', {
           .single(),
       )
       if (t) Object.assign(t, map.tenants(row))
+    },
+
+    // Landlord (or the main admin): move a current tenant to another empty house or room of the same landlord
+    // (database/86). The same tenancy: paid time, rent months, receipts and payments stay. The tenant is told.
+    // → { from, to, rent }
+    async moveTenant(tenantId, propertyId) {
+      const { data, error } = await supabase.rpc('move_tenant', { p_tenant_id: tenantId, p_property_id: propertyId })
+      if (error) throw new Error(/move_tenant|could not find the function|schema cache/i.test(error.message) ? NEEDS_DB_UPDATE : error.message)
+      const t = this.tenants.find((x) => x.id === tenantId)
+      if (t) t.propertyId = propertyId
+      this.saveCache()
+      this.queueReload('tenants', 'notifications')
+      if (useAuthStore().isSuperadmin) this.queueReload('admin_audit')
+      return data
     },
 
     // Brings a former tenant back as a NEW stay (fresh history). Old stays remain in Records.

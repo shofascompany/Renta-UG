@@ -11,13 +11,14 @@ import { receiptNumber, receiptFileName } from '../src/lib/receiptImage.js'
 
 const charge = (o = {}) => ({ amount: 300000, amountPaid: 0, creditedDays: 0, monthCredited: false, status: 'pending', dueDate: '2026-12-01', ...o, balance: (o.amount ?? 300000) - (o.amountPaid ?? 0) })
 
-test('a rent month is a calendar month: to the same date of the next month', () => {
+test('a rent month is a calendar month: to the same date of the next month (never shorter than 30 days)', () => {
   assert.equal(isoDay(addMonths(new Date('2026-01-31T00:00:00'), 1)), '2026-02-28') // kept within February
   assert.equal(isoDay(addMonths(new Date('2026-11-20T00:00:00'), 1)), '2026-12-20')
   assert.equal(isoDay(addMonths(new Date('2026-11-20T00:00:00'), 12)), '2027-11-20')
   assert.equal(nextCycle({ leaseEnd: '2026-11-20' }, '2026-11-18').end, '2026-12-20')
   assert.equal(rentCycle({ leaseEnd: '2026-12-20' }).fullDays, 30) // 20 Nov → 20 Dec
-  assert.equal(rentCycle({ leaseEnd: '2027-03-20' }).fullDays, 28) // 20 Feb → 20 Mar
+  assert.equal(rentCycle({ leaseEnd: '2027-03-22' }).fullDays, 30) // 20 Feb → 22 Mar: through February, 30 days
+  assert.equal(rentCycle({ leaseEnd: '2027-03-22' }).start, '2027-02-20')
   assert.equal(rentCycle({ leaseEnd: '2027-01-20' }).fullDays, 31) // 20 Dec → 20 Jan
 })
 
@@ -34,18 +35,28 @@ test('paid on 30 June 2026: 1 month runs to 30 July, 6 months to 30 December', (
     t = { ...t, leaseEnd: c.end }
   }
   // a month that starts on the 31st ends on the last day of a shorter month; the next one is back on the 31st
-  const rows = coverageParts({ tenant: { leaseEnd: null }, rent: 300000, amount: 4 * 300000, payDay: '2027-01-31' }).map((p) => [p.to, p.days])
-  assert.deepEqual(rows, [['2027-02-28', 28], ['2027-03-31', 31], ['2027-04-30', 30], ['2027-05-31', 31]])
+  const rows = coverageParts({ tenant: { leaseEnd: null }, rent: 300000, amount: 3 * 300000, payDay: '2027-03-31' }).map((p) => [p.to, p.days])
+  assert.deepEqual(rows, [['2027-04-30', 30], ['2027-05-31', 31], ['2027-06-30', 30]])
+  assert.equal(monthEnd('2027-04-30', '2027-03-31'), '2027-05-31')
+  assert.equal(monthEnd('2027-04-30', null), '2027-05-30')
+  // …but one that would end on 28 February is 30 days, to 2 March, and the months after run on from there
+  const feb = coverageParts({ tenant: { leaseEnd: null }, rent: 300000, amount: 4 * 300000, payDay: '2027-01-31' }).map((p) => [p.to, p.days])
+  assert.deepEqual(feb, [['2027-03-02', 30], ['2027-04-02', 31], ['2027-05-02', 30], ['2027-06-02', 31]])
+  // dates saved before the 30-day rule (31 January → 28 February) still run on to the 31st
   assert.equal(nextCycle({ leaseStart: '2027-01-31', leaseEnd: '2027-02-28' }, '2027-02-20').end, '2027-03-31')
   assert.equal(monthEnd('2027-02-28', '2027-01-31'), '2027-03-31')
-  assert.equal(monthEnd('2027-02-28', null), '2027-03-28')
+  assert.equal(monthEnd('2027-02-28', null), '2027-03-30') // 28 February → 28 March would be 28 days
 })
 
 test('time counted before calendar months: the months run on from the paid-up-to date and keep its date', () => {
-  // paid up to 30 January with 30-day months (not on the start date's day): 6 months → 30 July, not 28 July
+  // paid up to 30 January with 30-day months (not on the start date's day): the months run on from 30 January, so
+  // 6 months → 1 August (30 January → 1 March is 30 days, through February; then on from 1 March)
   const legacy = { leaseStart: '2026-05-03', leaseEnd: '2027-01-30' }
-  assert.equal(coverage({ tenant: legacy, rent: 300000, amount: 6 * 300000, payDay: '2027-01-25' }).end, '2027-07-30')
-  assert.deepEqual(coverageParts({ tenant: legacy, rent: 300000, amount: 2 * 300000, payDay: '2027-01-25' }).map((p) => p.to), ['2027-02-28', '2027-03-30'])
+  assert.equal(coverage({ tenant: legacy, rent: 300000, amount: 6 * 300000, payDay: '2027-01-25' }).end, '2027-08-01')
+  assert.deepEqual(coverageParts({ tenant: legacy, rent: 300000, amount: 2 * 300000, payDay: '2027-01-25' }).map((p) => p.to), ['2027-03-01', '2027-04-01'])
+  // a paid-up-to date of 30 November keeps its date until February
+  const nov = { leaseStart: '2026-05-03', leaseEnd: '2026-11-30' }
+  assert.equal(coverage({ tenant: nov, rent: 300000, amount: 2 * 300000, payDay: '2026-11-25' }).end, '2027-01-30')
   // once the database has set that date (tenants.rent_anchor), it is used for the months after
   const anchored = { leaseStart: '2026-05-03', leaseEnd: '2027-02-28', rentAnchor: '2027-01-30' }
   assert.equal(anchorOf(anchored), '2027-01-30')
@@ -64,7 +75,7 @@ test('part payments buy days of that month: paid ÷ rent × its days, rounded do
   assert.equal(daysFor(150000, 300000, 28), 14)
   const half = (leaseEnd) => coverage({ tenant: { leaseStart: '2026-05-31', leaseEnd }, rent: 300000, amount: 150000, payDay: '2026-06-01' }).days
   assert.equal(half('2026-07-31'), 15) // 31 Jul → 31 Aug: 31 days
-  assert.equal(half('2027-01-31'), 14) // 31 Jan → 28 Feb: 28 days
+  assert.equal(half('2027-01-31'), 15) // 31 Jan → 2 Mar: through February, 30 days
 })
 
 test('rental time as months: a month given in full is 1 month, whatever its length', () => {
@@ -102,8 +113,8 @@ test('coverage: first payment, months ahead, debt days, money already waiting', 
   assert.equal(first.firstPayment, true)
   assert.equal(first.end, '2026-12-24')
   const ahead = coverage({ tenant: { leaseEnd: '2026-12-01' }, dues: [], rent: 300000, amount: 900000, payDay: '2026-11-24' })
-  assert.equal(ahead.days, 90) // December 31 + January 31 + February 28
-  assert.equal(ahead.end, '2027-03-01')
+  assert.equal(ahead.days, 92) // December 31 + January 31 + the month through February 30
+  assert.equal(ahead.end, '2027-03-03')
   const late = coverage({ tenant: { leaseEnd: '2026-11-01' }, dues: [charge()], rent: 300000, amount: 60000, payDay: '2026-11-24' })
   assert.equal(late.debtDays, 23)
   assert.equal(late.days, 6)
@@ -284,8 +295,12 @@ test('unpaid rent: every month in debt × the rent', () => {
   is('2026-10-24', '2026-11-25', 2)
   is('2026-09-30', '2026-11-25', 2)
   is('2026-07-31', '2026-11-25', 4)
-  is('2025-11-25', '2026-11-25', 12) // 12 calendar months
-  is('2025-11-24', '2026-11-25', 13)
+  is('2025-11-25', '2026-11-25', 12) // 12 months
+  // the month through February is 30 days, so the months after run on 2 days later: from 24 November 2025 the 13th
+  // starts on 26 November 2026, from 22 November on the 24th
+  is('2025-11-24', '2026-11-25', 12)
+  is('2025-11-22', '2026-11-25', 13)
+  assert.deepEqual(owes('2025-11-22', '2026-11-25', paidBefore).months.slice(2, 5).map((m) => m.from), ['2026-01-22', '2026-02-22', '2026-03-24'])
   assert.deepEqual(owes('2026-09-30', '2026-11-25', paidBefore).months.map((m) => m.from), ['2026-09-30', '2026-10-30'])
   // the months keep the date: 31 July → 31 Aug → 30 Sep → 31 Oct
   assert.deepEqual(owes('2026-07-31', '2026-11-25', paidBefore).months.map((m) => m.from), ['2026-07-31', '2026-08-31', '2026-09-30', '2026-10-31'])

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   LayoutDashboard, Home, CreditCard, Bell, Building2, Users, Wallet, Send, LogOut, X,Briefcase, Archive, Inbox,
-  Settings, BarChart3, History, UserCog, DoorOpen, Activity, Megaphone, Server, Download, Crown, ArrowRight, Lock, LifeBuoy, Star,
+  Settings, BarChart3, History, DoorOpen, Activity, Megaphone, Server, Download, Crown, ArrowRight, Lock, LifeBuoy, Star,
   QrCode as QrIcon, Zap,
 } from '@lucide/vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
@@ -199,8 +199,7 @@ const nav = computed(() => {
       { to: '/landlord/revenue', label: 'Transactions', icon: History },
       { to: '/landlord/reports', label: 'Reports', icon: BarChart3 },
       { to: '/landlord/properties', label: 'Properties', icon: Building2, also: ['/landlord/rentals'] },
-      { to: '/landlord/tenants', label: 'Tenants', icon: Users },
-      { to: '/landlord/managed', label: 'No-smartphone accounts', short: 'Managed', icon: UserCog },
+      { to: '/landlord/tenants', label: 'Tenants', icon: Users }, // with a smartphone or without: one list, one page each
       { to: '/landlord/payments', label: 'Payments', icon: Wallet, badge: rental.pendingCash.length },
       { to: '/landlord/utilities', label: 'Utilities', icon: Zap, badge: rental.pendingUtilityPayments.length },
       { to: '/landlord/move-outs', label: 'Requests to leave', icon: DoorOpen, badge: rental.pendingMoveOuts.length },

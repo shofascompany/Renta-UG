@@ -9,12 +9,18 @@ import { playChime, unlockSound } from '@/lib/sound'
 // Like a phone: a new notification drops down from the top with a sound, stays a few seconds,
 // then slides back up and waits in the notification centre (the bell). Tap it to open it,
 // swipe it up to dismiss it.
+// Tenants also see what came while the app was closed (e.g. the daily utility reminder, database/84): each unread
+// notification drops down once on this phone, the newest few when the app opens. Landlords / main admin: only what
+// arrives while the app is open.
 const auth = useAuthStore()
 const rental = useRentalStore()
 const router = useRouter()
 
 const SHOW_MS = 5500
-const FRESH_MS = 3 * 60 * 1000 // only things that have just arrived
+const FRESH_MS = 3 * 60 * 1000 // landlords / main admin: only things that have just arrived
+const MISSED_MS = 7 * 24 * 60 * 60 * 1000 // tenants: anything unread from the last 7 days not shown yet
+const MISSED_MAX = 3 // tenants: at most this many at once (the newest), so opening the app is not a flood
+const KEEP = 500 // ids remembered as shown
 
 // Tenant: their notifications. Landlord / main admin: their inbox.
 const items = computed(() => {
@@ -25,27 +31,55 @@ const items = computed(() => {
   return rental.staff_notifications
 })
 
+// Tenants: the notifications already shown on this phone, kept between visits
+const shownKey = (userId) => `renta-popped:${userId}`
+function readShown(userId) {
+  try {
+    const ids = JSON.parse(localStorage.getItem(shownKey(userId)) || '[]')
+    return Array.isArray(ids) ? ids : []
+  } catch {
+    return []
+  }
+}
+function keepShown(userId, ids) {
+  try {
+    localStorage.setItem(shownKey(userId), JSON.stringify([...ids].slice(-KEEP)))
+  } catch {
+    // storage full or blocked: they may drop down again next time, nothing worse
+  }
+}
+
 const seen = new Set()
-let primed = false
+let primedFor = null // the account the list was primed for
 const queue = ref([])
 const current = ref(null)
 let timer = null
 
 watch(
-  () => [rental.loaded, items.value.map((n) => n.id).join(',')],
+  () => [rental.loaded, auth.user?.id, items.value.map((n) => n.id).join(',')],
   () => {
-    if (!rental.loaded) return
+    const me = auth.user?.id
+    if (!rental.loaded || !me) return
     const list = items.value
-    if (!primed) {
-      list.forEach((n) => seen.add(n.id)) // what was there at sign-in is not "new"
-      primed = true
-      return
+    const tenant = auth.isTenant
+    if (primedFor !== me) {
+      primedFor = me
+      seen.clear()
+      queue.value = []
+      if (!tenant) {
+        list.forEach((n) => seen.add(n.id)) // landlords: what was there at sign-in is not "new"
+        return
+      }
+      readShown(me).forEach((id) => seen.add(id))
     }
+    const age = (n) => Date.now() - new Date(n.createdAt).getTime()
     const fresh = list
-      .filter((n) => !seen.has(n.id))
-      .filter((n) => !n.read && Date.now() - new Date(n.createdAt).getTime() < FRESH_MS)
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      .filter((n) => !seen.has(n.id) && !n.read && age(n) < (tenant ? MISSED_MS : FRESH_MS))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)) // newest first…
+      .slice(0, tenant ? MISSED_MAX : Infinity)
+      .reverse() // …shown oldest first, so the newest is the last to drop
     list.forEach((n) => seen.add(n.id))
+    if (tenant) keepShown(me, seen)
     if (!fresh.length) return
     queue.value.push(...fresh)
     if (!current.value) next()
@@ -107,7 +141,9 @@ const look = computed(() => KINDS[current.value?.type] ?? [Bell, 'brand'])
 const held = ref(false) // finger on it: the timer waits
 const ago = computed(() => {
   const s = (Date.now() - new Date(current.value?.createdAt ?? Date.now()).getTime()) / 1000
-  return s < 60 ? 'now' : `${Math.floor(s / 60)}m ago`
+  if (s < 60) return 'now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  return s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`
 })
 
 onMounted(() => {

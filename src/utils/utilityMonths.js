@@ -53,9 +53,8 @@ export function monthEnd(m) {
   const [y, mo] = String(m).split('-').map(Number)
   return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`
 }
-// The days a payment covers: "1 December 2026 – 31 January 2027" (months in a row);
-// months apart: "1 Oct 2026 – 31 Oct 2026, 1 Dec 2026 – 31 Dec 2026".
-// short: true = "1 Dec 2026", false = "1 December 2026", 'auto' (default) = long for one stretch, short for several
+// Whole months as days, months in a row joined: {2026-10, 2026-12, 2027-01} →
+// [{ from: '2026-10-01', to: '2026-10-31' }, { from: '2026-12-01', to: '2027-01-31' }] (first and last day, both paid)
 export function periodRuns(periods) {
   const list = [...new Set(periods ?? [])].sort()
   const runs = []
@@ -66,12 +65,9 @@ export function periodRuns(periods) {
   }
   return runs.map((r) => ({ from: monthStart(r.from), to: monthEnd(r.to) }))
 }
-export function periodDates(periods, short = 'auto') {
-  const runs = periodRuns(periods)
-  if (!runs.length) return '—'
-  const brief = short === 'auto' ? runs.length > 1 : Boolean(short)
-  return runs.map((r) => `${fullDate(r.from, brief)} – ${fullDate(r.to, brief)}`).join(', ')
-}
+// Those days in full, like rent (rangesText): "1 December 2026 – 1 February 2027" (December and January);
+// months apart: "1 Oct 2026 – 1 Nov 2026, 1 Dec 2026 – 1 Jan 2027"
+export const periodDates = (periods, short = 'auto') => rangesText(periodRuns(periods), short)
 // The last day of a month, in full: '2026-12' → "31 December 2026"
 export const monthEndText = (m, short = false) => (m ? fullDate(monthEnd(m), short) : '—')
 // The first day of a month, in full: '2026-12' → "1 December 2026"
@@ -96,14 +92,15 @@ export function payersText(u, { rentalName, placeName }) {
 }
 
 // ── How often a utility is paid (utilities.frequency) ──
-// The amount is for one period. A month is always 30 days and a year 360, as for rent (database/52, 53).
+// The amount is for one period. A month is always 31 days and a year 12 of them (372 days), as for rent (database/85).
+const MONTH_DAYS = 31
 export const FREQUENCIES = [
   { value: 'daily', label: 'Every day', days: 1, per: 'a day' },
   { value: 'weekly', label: 'Every week', days: 7, per: 'a week' },
-  { value: 'monthly', label: 'Every month', days: 30, per: 'a month' },
-  { value: 'quarterly', label: 'Every 3 months', days: 90, per: 'every 3 months' },
-  { value: 'half_yearly', label: 'Every 6 months', days: 180, per: 'every 6 months' },
-  { value: 'yearly', label: 'Every year', days: 360, per: 'a year' },
+  { value: 'monthly', label: 'Every month', days: MONTH_DAYS, per: 'a month' },
+  { value: 'quarterly', label: 'Every 3 months', days: 3 * MONTH_DAYS, per: 'every 3 months' },
+  { value: 'half_yearly', label: 'Every 6 months', days: 6 * MONTH_DAYS, per: 'every 6 months' },
+  { value: 'yearly', label: 'Every year', days: 12 * MONTH_DAYS, per: 'a year' },
 ]
 const FREQ = Object.fromEntries(FREQUENCIES.map((f) => [f.value, f]))
 // A utility's frequency (none saved yet = every month)
@@ -123,6 +120,9 @@ const dayStr = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10)
 export const addDays = (day, n) => dayStr(dayNum(day) + n)
 // Days from a to b, both counted: '2026-12-01', '2026-12-30' → 30
 export const daysBetween = (a, b) => dayNum(b) - dayNum(a) + 1
+// The date shown for the end of days paid, like rent: the day after the last day paid ('2027-01-31' → '2027-02-01':
+// paid from 1 January for a month → "paid up to 1 February"). None → null.
+export const dayAfter = (last) => (last ? addDays(last, 1) : null)
 
 // What an amount pays for, and the other way round (whole days; a part of a day is not counted):
 // UGX 45,000 of UGX 30,000 a month → 45 days. 45 days of it → UGX 45,000.
@@ -138,8 +138,10 @@ export function durationText(days, u) {
   let parts
   if (f === 'daily') parts = [part(n, 'day')]
   else if (f === 'weekly') parts = [part(Math.floor(n / 7), 'week'), part(n % 7, 'day')]
-  else if (f === 'yearly') parts = [part(Math.floor(n / 360), 'year'), part(Math.floor((n % 360) / 30), 'month'), part(n % 30, 'day')]
-  else parts = [part(Math.floor(n / 30), 'month'), part(n % 30, 'day')]
+  else if (f === 'yearly') {
+    const year = 12 * MONTH_DAYS
+    parts = [part(Math.floor(n / year), 'year'), part(Math.floor((n % year) / MONTH_DAYS), 'month'), part(n % MONTH_DAYS, 'day')]
+  } else parts = [part(Math.floor(n / MONTH_DAYS), 'month'), part(n % MONTH_DAYS, 'day')]
   return parts.filter(Boolean).join(' ') || '0 days'
 }
 
@@ -158,13 +160,15 @@ export function rangesOf(p) {
 }
 // How many days a payment pays for
 export const paymentDays = (p) => (p?.days > 0 ? p.days : rangesOf(p).reduce((s, r) => s + daysBetween(r.from, r.to), 0))
-// "1 December 2026 – 14 January 2027" · one day: "13 December 2026" · apart: "1 Oct 2026 – 30 Oct 2026, 1 Dec 2026 – 30 Dec 2026"
+// Days in full, like rent: from the first day to the day after the last day paid (public.utility_covers_text).
+// 1–31 January paid: "1 January 2027 – 1 February 2027" · one day, 13 December: "13 December 2026 – 14 December 2026" ·
+// apart: "1 Oct 2026 – 1 Nov 2026, 1 Dec 2026 – 1 Jan 2027"
 // short: true = "1 Dec 2026", false = "1 December 2026", 'auto' (default) = long for one stretch, short for several
 export function rangesText(ranges, short = 'auto') {
   const list = (ranges ?? []).filter((r) => r?.from && r?.to)
   if (!list.length) return '—'
   const brief = short === 'auto' ? list.length > 1 : Boolean(short)
-  return list.map((r) => (r.from === r.to ? fullDate(r.from, brief) : `${fullDate(r.from, brief)} – ${fullDate(r.to, brief)}`)).join(', ')
+  return list.map((r) => `${fullDate(r.from, brief)} – ${fullDate(dayAfter(r.to), brief)}`).join(', ')
 }
 // The days one payment pays for, in full
 export const coverText = (p, short = 'auto') => rangesText(rangesOf(p), short)
@@ -209,15 +213,16 @@ export function firstDayFor(u, tenant) {
   const day = start > movedIn ? start : movedIn
   return day || kampalaDay()
 }
-// The last day a payment made today may pay for: one year (365 days) from today (public.utility_take_days)
-export const lastDayToPay = (t = Date.now()) => addDays(kampalaDay(t), 365)
+// The last day a payment made today may pay for: one year (12 months, 372 days) from today (public.utility_take_days)
+export const lastDayToPay = (t = Date.now()) => addDays(kampalaDay(t), 12 * MONTH_DAYS)
 
 // Where a tenant stands with one utility today. payments: their payments of this utility (any status).
 // Every payment pays for days, oldest unpaid days first. When the days paid run out, one more period is owed: from the
-// first day not paid, as long as the utility is paid (a month: 30 days). Days missed before that are owed too.
+// first day not paid, as long as the utility is paid (a month: 31 days). Days missed before that are owed too.
 // → { first, today, now: 'paid' | 'waiting' | 'due' | 'later' (not owed yet) | 'off' (paused),
 //     paid: [ranges confirmed], waiting: [ranges waiting], owed: [ranges owed now], owedDays, owedAmount,
-//     upTo: the last day paid (of the days paid that run to today, else the last before today) | null, ahead: days paid after today }
+//     upTo: the last day paid (of the days paid that run to today, else the last before today; shown as dayAfter(upTo))
+//     | null, ahead: days paid after today }
 export function utilityState(u, tenant, payments = [], t = Date.now()) {
   const today = kampalaDay(t)
   const first = firstDayFor(u, tenant)

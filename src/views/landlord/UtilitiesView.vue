@@ -9,11 +9,12 @@ import { useRentalStore } from '@/stores/rental'
 import { useFilter } from '@/composables/useFilter'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
 import { searcher } from '@/lib/search'
+import { flashOn } from '@/lib/flash'
 import { now } from '@/lib/now'
 import { prettyPhone } from '@/lib/networks'
 import {
   UTILITY_SUGGESTIONS, utilityState, takeDays, mostToPay, daysFor, amountForDays, durationText, rangesText, coverText,
-  frequencyOf, perText, fullDate, monthLong, kampalaMonth, payersText, utilityPaidWith, utilityPaymentLink,
+  frequencyOf, perText, fullDate, dayAfter, monthLong, kampalaMonth, payersText, utilityPaidWith, utilityPaymentLink,
 } from '@/lib/utilities'
 import { formatUGX, millionsUGX, dayOf } from '@/utils/format'
 import BaseSelect from '@/components/BaseSelect.vue'
@@ -169,7 +170,7 @@ const recCheck = computed(() => {
   if (recTake.value?.tooFar) {
     const who = recT.value ? firstName(recT.value.id) : 'They'
     return recMost.value?.days
-      ? `That pays up to ${fullDate(recTake.value.last)}, more than a year ahead. The most ${who} can pay now is ${formatUGX(recMost.value.amount)}.`
+      ? `That pays up to ${fullDate(dayAfter(recTake.value.last))}, more than a year ahead. The most ${who} can pay now is ${formatUGX(recMost.value.amount)}.`
       : `${who} has paid ${u.name} a year ahead already.`
   }
   return ''
@@ -195,6 +196,16 @@ const recBusy = ref(false)
 const recError = ref('')
 const recDoneId = ref(null)
 const recDone = computed(() => (recDoneId.value ? (rental.utilityPaymentIndex.get(recDoneId.value) ?? null) : null))
+// Opened from a utility's own page (its Record a payment button: ?from=utility): once the payment is recorded, the
+// landlord goes back to that page, which says so and lists it with its receipt. Going back in the history when that
+// page is the one before, so Back from it does not open this form again.
+const fromUtility = route.query.from === 'utility'
+function backToUtility(u, text) {
+  const path = `/landlord/utilities/${u.id}`
+  flashOn(path, text)
+  if (String(window.history.state?.back ?? '').split('?')[0] === path) router.back()
+  else router.replace(path)
+}
 async function record() {
   recError.value = ''
   if (!recU.value) return (recError.value = 'Choose the utility.')
@@ -202,13 +213,16 @@ async function record() {
   if (!recAmount.value) return (recError.value = 'Enter the amount paid.')
   if (recCheck.value) return (recError.value = recCheck.value)
   recBusy.value = true
+  const u = recU.value
+  const done = `${formatUGX(recAmount.value)} from ${tenantName(recT.value.id)} recorded for ${u.name}. They have been told, and its receipt is under Payments.`
   try {
     // No way of paying is asked: the database keeps its default, and it is never shown for a recorded payment
     const res = await rental.submitUtilityPayment({
-      utilityId: recU.value.id,
+      utilityId: u.id,
       amount: recAmount.value,
       tenantId: recT.value.id,
     })
+    if (fromUtility) return backToUtility(u, done)
     recDoneId.value = res?.id ?? null
     recTenant.value = recPayers.value.length === 1 ? recPayers.value[0].id : ''
     useSuggested()
@@ -478,7 +492,7 @@ async function downloadOnce(p) {
                 <p v-if="recState" class="mt-1.5 text-xs" :class="recState.owedDays ? 'text-amber-700' : 'text-slate-500'" data-rec-state>
                   <template v-if="recState.owedDays">Owes {{ formatUGX(recState.owedAmount) }}: {{ rangesText(recState.owed) }}</template>
                   <template v-else-if="recMost && !recMost.days">Paid a year ahead already</template>
-                  <template v-else-if="recState.now === 'paid'">Paid up to {{ fullDate(recState.upTo) }}</template>
+                  <template v-else-if="recState.now === 'paid'">Paid up to {{ fullDate(dayAfter(recState.upTo)) }}</template>
                   <template v-else-if="recState.now === 'waiting'">A payment of theirs is waiting for you to confirm</template>
                   <template v-else>Pays it from {{ fullDate(recState.first) }}</template>
                 </p>
@@ -507,14 +521,10 @@ async function downloadOnce(p) {
               </div>
             </div>
 
-            <!-- What it pays for, and Confirm -->
+            <!-- The total, and Confirm -->
             <div class="rec-foot mt-6">
               <dl class="rec-facts" data-rec-summary>
-                <div class="min-w-0">
-                  <dt>Covers</dt>
-                  <dd data-rec-covers>{{ recT && recTake && !recCheck ? rangesText(recTake.ranges) : '—' }}</dd>
-                </div>
-                <div class="shrink-0 sm:text-right">
+                <div class="flex w-full items-baseline justify-between gap-3">
                   <dt>Total</dt>
                   <dd class="tabular-nums">{{ formatUGX(recAmount) }}</dd>
                 </div>

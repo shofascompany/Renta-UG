@@ -11,6 +11,7 @@ import HeaderAction from '@/components/admin/HeaderAction.vue'
 import ListRow from '@/components/admin/ListRow.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import TenantFormModal from '@/components/TenantFormModal.vue'
+import TenantKindCards from '@/components/TenantKindCards.vue'
 import ConnectCodeModal from '@/components/ConnectCodeModal.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AgreementsPanel from '@/components/AgreementsPanel.vue'
@@ -138,11 +139,26 @@ async function saveAdd() {
 }
 
 // ── Put a tenant in a room ──
+// The room's add button first asks: with a smartphone or without? (TenantKindCards.) Then the usual form for that
+// kind of tenant, with the room already chosen.
+const kindFor = ref(null) // the room whose question is open
+const kindTitle = ref('') // kept while the card closes
 const fillRoom = ref(null)
+const fillManaged = ref(false)
+function askKind(r) {
+  kindTitle.value = `Add a tenant · ${r.name}`
+  kindFor.value = r.id
+}
+function chooseKind(managed) {
+  fillManaged.value = managed
+  fillRoom.value = kindFor.value
+  kindFor.value = null
+}
 const codeFor = ref(null)
-function onSaved(t) {
+// They already have a Renta account of their own: the connection code joins it (TenantFormModal → Connect → Now)
+function onSaved(t, how) {
   fillRoom.value = null
-  if (t && !t.userId && !t.managedByLandlord) codeFor.value = t.id
+  if (t && how === 'code') codeFor.value = t.id
 }
 </script>
 
@@ -204,7 +220,7 @@ function onSaved(t) {
                   <p class="text-sm font-semibold text-slate-900 tabular-nums">{{ formatUGX(r.rent) }}</p>
                   <p class="mt-0.5 text-[11px]" :class="r.owed ? 'font-medium text-red-600' : 'text-slate-500'">{{ r.owed ? `${formatUGX(r.owed)} owed` : 'a month' }}</p>
                 </div>
-                <button v-if="!r.tenant" class="row-act row-act-add ml-1" aria-label="Add a tenant" @click.prevent.stop="fillRoom = r.id"><UserPlus class="size-4" /></button>
+                <button v-if="!r.tenant" class="row-act row-act-add ml-1" aria-label="Add a tenant" @click.prevent.stop="askKind(r)"><UserPlus class="size-4" /></button>
                 <button class="row-act" aria-label="Edit room" @click.prevent.stop="editRoom(r)"><Pencil class="size-4" /></button>
               </div>
             </template>
@@ -298,7 +314,11 @@ function onSaved(t) {
         </form>
       </BaseModal>
 
-      <TenantFormModal :model-value="Boolean(fillRoom)" :property-id="fillRoom" @update:model-value="!$event && (fillRoom = null)" @saved="onSaved" />
+      <!-- Add a tenant to a room: with a smartphone or without, then the form for that tenant -->
+      <BaseModal :model-value="Boolean(kindFor)" center width="max-w-md" :title="kindTitle" @update:model-value="!$event && (kindFor = null)">
+        <TenantKindCards @choose="chooseKind" />
+      </BaseModal>
+      <TenantFormModal :model-value="Boolean(fillRoom)" :property-id="fillRoom" :managed="fillManaged" @update:model-value="!$event && (fillRoom = null)" @saved="onSaved" />
       <ConnectCodeModal v-if="codeFor" :tenant-id="codeFor" :model-value="true" @update:model-value="!$event && (codeFor = null)" />
     </template>
   </div>

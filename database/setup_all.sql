@@ -5,7 +5,7 @@
 -- Paste the whole file into Supabase → SQL Editor → Run.
 -- It also creates the main admin login (12_main_admin.sql); sign in at /admin2026.
 --
--- Includes: 00_reset.sql, 01_profiles.sql, 02_properties.sql, 03_tenants.sql, 04_payments.sql, 05_notifications.sql, 07_functions.sql, 08_policies.sql, 09_realtime.sql, 11_backfill_profiles.sql, 12_main_admin.sql, 13_first_login_password.sql, 14_tenant_records.sql, 15_tenant_stays.sql, 16_reminders_push_momo.sql, 17_cash_receipts_inbox.sql, 18_smart_notifications.sql, 19_login_email_check.sql, 20_login_phone_check.sql, 21_recharge.sql, 22_month_start_notices.sql, 23_notification_delete.sql, 24_cash_confirmation.sql, 25_tenant_phone_first_login.sql, 26_rentals.sql, 27_one_house_per_tenant.sql, 28_cash_any_time.sql, 29_paid_rental_time.sql, 30_move_out_requests.sql, 31_calm_notifications.sql, 32_admin_console.sql, 33_landlord_owns_issues.sql, 34_archive_and_clear.sql, 35_consistency.sql, 36_part_payments.sql, 37_email_verification.sql, 38_app_downloads.sql, 40_app_installs.sql, 41_manual_mobile_money.sql, 42_tenant_own_details.sql, 43_heard_from.sql, 44_security_hardening.sql, 45_landlord_subscriptions.sql, 46_subscription_tiers.sql, 47_no_free_trial.sql, 48_no_reason_codes.sql, 49_protected_account.sql, 50_permanent_account.sql, 51_capacity_and_cash_subscriptions.sql, 52_part_payment_days.sql, 53_subscription_30_day_months.sql, 54_browser_write_limits.sql, 55_edit_payment.sql, 56_phone_any_country.sql, 57_smartphone_after_first_open.sql, 58_visits_downloads_ratings.sql, 59_live_visits_and_app_downloads.sql, 60_signed_in_accounts.sql, 61_exact_time.sql, 62_tenant_payment_details.sql, 63_reverse_payment.sql, 64_remove_app_access.sql, 65_refs_issues_agreements_photos_sms.sql, 66_cancel_payment_request.sql, 67_notification_timing.sql, 68_bank_preferred_30day.sql, 69_second_bank.sql, 70_room_codes.sql, 71_room_stickers.sql, 72_stickers_fresh_start.sql, 73_sticker_download_and_move.sql, 74_sticker_unassign.sql, 75_google_sign_in.sql, 76_sticker_remove_reason.sql, 77_receipt_saved_agreement_photos.sql, 78_report_reminders.sql, 79_utilities.sql, 80_agreement_pages_pdf.sql, 81_property_agreements.sql, 82_calendar_rent_months.sql, 83_four_banks.sql
+-- Includes: 00_reset.sql, 01_profiles.sql, 02_properties.sql, 03_tenants.sql, 04_payments.sql, 05_notifications.sql, 07_functions.sql, 08_policies.sql, 09_realtime.sql, 11_backfill_profiles.sql, 12_main_admin.sql, 13_first_login_password.sql, 14_tenant_records.sql, 15_tenant_stays.sql, 16_reminders_push_momo.sql, 17_cash_receipts_inbox.sql, 18_smart_notifications.sql, 19_login_email_check.sql, 20_login_phone_check.sql, 21_recharge.sql, 22_month_start_notices.sql, 23_notification_delete.sql, 24_cash_confirmation.sql, 25_tenant_phone_first_login.sql, 26_rentals.sql, 27_one_house_per_tenant.sql, 28_cash_any_time.sql, 29_paid_rental_time.sql, 30_move_out_requests.sql, 31_calm_notifications.sql, 32_admin_console.sql, 33_landlord_owns_issues.sql, 34_archive_and_clear.sql, 35_consistency.sql, 36_part_payments.sql, 37_email_verification.sql, 38_app_downloads.sql, 40_app_installs.sql, 41_manual_mobile_money.sql, 42_tenant_own_details.sql, 43_heard_from.sql, 44_security_hardening.sql, 45_landlord_subscriptions.sql, 46_subscription_tiers.sql, 47_no_free_trial.sql, 48_no_reason_codes.sql, 49_protected_account.sql, 50_permanent_account.sql, 51_capacity_and_cash_subscriptions.sql, 52_part_payment_days.sql, 53_subscription_30_day_months.sql, 54_browser_write_limits.sql, 55_edit_payment.sql, 56_phone_any_country.sql, 57_smartphone_after_first_open.sql, 58_visits_downloads_ratings.sql, 59_live_visits_and_app_downloads.sql, 60_signed_in_accounts.sql, 61_exact_time.sql, 62_tenant_payment_details.sql, 63_reverse_payment.sql, 64_remove_app_access.sql, 65_refs_issues_agreements_photos_sms.sql, 66_cancel_payment_request.sql, 67_notification_timing.sql, 68_bank_preferred_30day.sql, 69_second_bank.sql, 70_room_codes.sql, 71_room_stickers.sql, 72_stickers_fresh_start.sql, 73_sticker_download_and_move.sql, 74_sticker_unassign.sql, 75_google_sign_in.sql, 76_sticker_remove_reason.sql, 77_receipt_saved_agreement_photos.sql, 78_report_reminders.sql, 79_utilities.sql, 80_agreement_pages_pdf.sql, 81_property_agreements.sql, 82_calendar_rent_months.sql, 83_four_banks.sql, 84_utility_reminders.sql, 85_month_31_days.sql, 86_change_room.sql, 87_landlord_alerts.sql, 88_tenant_email_first_login.sql, 89_rent_calendar_months.sql, 90_february_month_30_days.sql, 91_paid_ahead_start_notice.sql
 -- ============================================================================
 
 -- ────────────── 00_reset.sql ──────────────
@@ -10884,3 +10884,1494 @@ alter table public.landlord_pay_accounts add constraint landlord_pay_accounts_ne
 alter table public.landlord_pay_accounts drop constraint if exists pay_accounts_bank_name;
 alter table public.landlord_pay_accounts add constraint pay_accounts_bank_name
   check (network not in ('bank', 'bank2', 'bank3', 'bank4') or char_length(trim(coalesce(bank_name, ''))) between 2 and 80) not valid;
+
+-- ────────────── 84_utility_reminders.sql ──────────────
+
+-- 84 · utility reminders: every day a tenant has not paid a utility, until it is paid
+--      (safe to run again; no data is deleted)
+--
+--  • Once a day, in the daytime (8:00–20:00 Kampala), a tenant who owes a utility gets one notification (type 'utility',
+--    title 'Utility reminder') in their notification centre with what they owe. It comes again the next day, and every
+--    day, until it is paid. It pops up in the app and on their phone (server/push.js), and is never texted
+--    (server/sms.js leaves 'utility' out).
+--  • What is owed is worked out as the app shows it (src/utils/utilityMonths.js, utilityState): the days from the first
+--    day they owe it (public.utility_first_day) that are not paid or waiting for the landlord to confirm; when the days
+--    paid have run out, one more period from the first day not paid (a month: 31 days). Paused utilities are not owed.
+--  • Only current tenants who use the app (a house and an account), as for the rent reminders (database/67).
+
+-- The days a tenant has paid for one utility, or that wait for the landlord to confirm (a, b: first and last day)
+create or replace function public.utility_taken(p_utility uuid, p_tenant uuid)
+returns table (a date, b date)
+language sql stable security definer set search_path = '' as $$
+  select split_part(c, '/', 1)::date, split_part(c, '/', 2)::date
+  from public.utility_payments x
+  cross join lateral unnest(
+    case when cardinality(x.covers) > 0 then x.covers else public.utility_month_covers(x.periods) end
+  ) c
+  where x.utility_id = p_utility and x.tenant_id = p_tenant and x.status in ('pending', 'confirmed');
+$$;
+revoke execute on function public.utility_taken(uuid, uuid) from public, anon, authenticated;
+
+-- What a tenant owes for one utility today: how many days, the first of them, and the amount (nothing owed: 0, null, 0)
+create or replace function public.utility_owed(
+  p_utility uuid, p_tenant uuid, out owed_days int, out owed_from date, out owed_amount bigint
+)
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_today date := public.kampala_today();
+  v_first date := public.utility_first_day(p_utility, p_tenant);
+  v_amount bigint;
+  v_unit int;
+  v_active boolean;
+  v_last date;
+  v_from date;
+  v_to date;
+begin
+  owed_days := 0;
+  owed_from := null;
+  owed_amount := 0;
+  select u.amount, public.utility_days(u.frequency), u.active into v_amount, v_unit, v_active
+  from public.utilities u where u.id = p_utility;
+  if not found or not coalesce(v_active, false) or v_first is null or v_first > v_today then return; end if;
+
+  if exists (select 1 from public.utility_taken(p_utility, p_tenant) r where r.a <= v_today and v_today <= r.b) then
+    -- Today is paid, or waiting for the landlord: only days missed before it are owed
+    v_to := v_today;
+  else
+    -- One period from the day the days paid ran out (or from the first day), as many periods as reach today
+    select max(r.b) into v_last from public.utility_taken(p_utility, p_tenant) r where r.b < v_today;
+    v_from := case when v_last is not null and v_last >= v_first then v_last + 1 else v_first end;
+    v_to := v_from + ((v_today - v_from) / v_unit + 1) * v_unit - 1;
+  end if;
+
+  with t as materialized (select r.a, r.b from public.utility_taken(p_utility, p_tenant) r)
+  select count(*)::int, min(g.d) into owed_days, owed_from
+  from (select v_first + i as d from generate_series(0, v_to - v_first) i) g
+  where not exists (select 1 from t where g.d between t.a and t.b);
+
+  -- Whole days to an amount, as the app does (amountForDays): a part of a shilling is rounded up
+  owed_amount := case when owed_days > 0 then ceil(owed_days::numeric * v_amount / v_unit)::bigint else 0 end;
+end $$;
+revoke execute on function public.utility_owed(uuid, uuid) from public, anon, authenticated;
+
+-- One reminder a day for each tenant who owes any utility (all they owe in it). Run every hour by pg_cron: the first
+-- run in the daytime sends it; the day's key (utility_due:<tenant>:<day>) keeps it to once a day.
+create or replace function public.send_utility_reminders() returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_day text := to_char(public.kampala_today(), 'YYYY-MM-DD');
+  v_hour int := extract(hour from now() at time zone 'Africa/Kampala');
+  r record;
+  o record;
+  v_list text[];
+  v_one text;
+  v_n int := 0;
+begin
+  if v_hour < 8 or v_hour >= 20 then return 0; end if;
+  for r in
+    select tn.id, tn.landlord_id, tn.property_id
+    from public.tenants tn
+    where tn.property_id is not null
+      and tn.user_id is not null
+      and exists (select 1 from public.utilities u where u.landlord_id = tn.landlord_id and u.active)
+      and not exists (select 1 from public.notifications x where x.dedupe_key = 'utility_due:' || tn.id::text || ':' || v_day)
+  loop
+    v_list := '{}';
+    v_one := null;
+    for o in
+      select u.name, w.owed_amount, w.owed_from
+      from public.utilities u
+      cross join lateral public.utility_owed(u.id, r.id) w
+      where u.landlord_id = r.landlord_id
+        and u.active
+        and public.utility_applies(u.rental_ids, u.property_ids, r.property_id)
+        and w.owed_days > 0
+      order by w.owed_from, u.name
+    loop
+      v_list := v_list || format('%s %s (since %s)', o.name, public.ugx(o.owed_amount), to_char(o.owed_from, 'FMDD Mon YYYY'));
+      v_one := format('%s: %s is not paid yet (since %s). Please pay it on the Utilities page.',
+        o.name, public.ugx(o.owed_amount), to_char(o.owed_from, 'FMDD Mon YYYY'));
+    end loop;
+    continue when cardinality(v_list) = 0;
+
+    insert into public.notifications (landlord_id, tenant_id, type, title, body, dedupe_key)
+    values (r.landlord_id, r.id, 'utility', 'Utility reminder',
+      case when cardinality(v_list) = 1 then v_one
+        else format('Not paid yet: %s and %s. Please pay them on the Utilities page.',
+          array_to_string(v_list[1:cardinality(v_list) - 1], ', '), v_list[cardinality(v_list)]) end,
+      'utility_due:' || r.id::text || ':' || v_day)
+    on conflict (dedupe_key) do nothing;
+    if found then v_n := v_n + 1; end if;
+  end loop;
+  return v_n;
+end $$;
+revoke execute on function public.send_utility_reminders() from public, anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobid) from cron.job where jobname = 'renta-utility-reminders';
+    perform cron.schedule('renta-utility-reminders', '15 * * * *', 'select public.send_utility_reminders()');
+  end if;
+exception when others then null;
+end $$;
+
+-- ────────────── 85_month_31_days.sql ──────────────
+
+-- 85 · A month is 31 days, all over Renta UG (safe to run again; no payment, receipt or tenant is deleted)
+--
+--  • Rent: a month runs 31 days on from the day the tenant pays, or from the day their last paid month ended:
+--      paid on 1 December 2026 for 1 month → paid up to 1 January 2027; each month after it is 31 days more.
+--    Part payments still buy days in proportion: amount paid on that month ÷ its rent × 31, rounded down.
+--    "Months paid ahead" counts 31-day months.
+--  • Utilities: a month is 31 days, 3 months 93, 6 months 186 and a year 12 months (372 days). A payment may pay up to
+--    a year ahead: now 372 days, so a whole year's amount always fits. The days a payment pays for read like rent, from
+--    the first day to the day after the last day paid: paid from 1 January 2027 for a month → "1 January 2027 –
+--    1 February 2027" (notifications, pages and receipts alike).
+--    Utility payments made while a month was 30 days become 31-day months, once (renta_once 'utility_31_days'): each
+--    gets the days its amount pays for now, the days added go on its end, and the tenant's later payments of that
+--    utility move on by as many days. No payment loses a day; daily and weekly utilities stay as they are.
+--  • Subscriptions: a month is 31 days and a year 12 months (372 days).
+--  Rent already paid does not change: every paid-up-to date stays as it is, and a rent month that has already given
+--  rental time keeps its length (payments.month_days: a calendar month from database/82, or 30 days before that).
+--  (database/89 makes rent months calendar months again, 30 November → 30 December, and counts every tenant's dates
+--  again with them. Utilities and subscriptions keep the 31 days of this file.)
+--  Tenants are only ever told "a month"; landlords' notices no longer give the days either.
+--  Replaced here: rent_months_between, rent_on_anchor, rent_month_end and edit_receipt (82), utility_days,
+--  utility_take_days and utility_covers_text (79), subscription_days (68), admin_confirm_subscription_payment and
+--  admin_record_subscription_cash (61).
+
+-- ── Rent ──
+-- Whole 31-day months from p_from to p_to (0 when p_to is before p_from)
+create or replace function public.rent_months_between(p_from date, p_to date) returns int
+language sql immutable set search_path = '' as $$
+  select case when p_from is null or p_to is null or p_to < p_from then 0 else (p_to - p_from) / 31 end;
+$$;
+
+-- Is p_day one of the dates the months run on from p_anchor (p_anchor plus whole 31-day months)?
+create or replace function public.rent_on_anchor(p_day date, p_anchor date) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(p_anchor <= p_day and (p_day - p_anchor) % 31 = 0, false);
+$$;
+
+-- The day a rent month that starts on p_start ends: 31 days later (p_anchor changes nothing now; kept for the callers,
+-- extend_rental_time and edit_receipt)
+create or replace function public.rent_month_end(p_start date, p_anchor date) returns date
+language sql immutable set search_path = '' as $$
+  select p_start + 31;
+$$;
+revoke execute on function public.rent_months_between(date, date) from public, anon;
+revoke execute on function public.rent_on_anchor(date, date) from public, anon;
+revoke execute on function public.rent_month_end(date, date) from public, anon;
+grant execute on function public.rent_months_between(date, date) to authenticated, service_role;
+grant execute on function public.rent_on_anchor(date, date) to authenticated, service_role;
+grant execute on function public.rent_month_end(date, date) to authenticated, service_role;
+
+-- ── Edit a payment of a tenant without a smartphone (as 82): a corrected first payment date moves the paid time by
+--    the same days ──
+create or replace function public.edit_receipt(
+  p_receipt_id uuid,
+  p_amount bigint,
+  p_received_at timestamptz,
+  p_method text,
+  p_note text default null
+) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_landlord uuid := auth.uid();
+  r public.payment_receipts%rowtype;
+  p public.payments%rowtype;
+  t public.tenants%rowtype;
+  v_method text := nullif(trim(p_method), '');
+  v_note text := nullif(trim(p_note), '');
+  v_paid bigint;
+  v_full boolean;
+  v_mc boolean;
+  v_old_days int;
+  v_new_days int;
+  v_old_day date;
+  v_new_day date;
+  v_first boolean;
+  v_from date;
+  v_anchor date;
+  v_new_start date;
+  v_len int;
+  v_end date;
+begin
+  if not public.is_landlord() then
+    raise exception 'Only landlords can edit payments.';
+  end if;
+
+  select * into r from public.payment_receipts where id = p_receipt_id for update;
+  if not found or r.landlord_id <> v_landlord then
+    raise exception 'Payment not found.';
+  end if;
+  select * into t from public.tenants where id = r.tenant_id for update;
+  if not found or t.managed_by_landlord is not true then
+    raise exception 'Only payments of tenants without a smartphone can be edited.';
+  end if;
+  -- Once the tenant has set up their own account, their payments are no longer the landlord's to rewrite
+  if t.user_id is not null and exists (select 1 from public.profiles where id = t.user_id and not must_change_password) then
+    raise exception 'This tenant uses the app now, so their payments can no longer be edited.';
+  end if;
+  select * into p from public.payments where id = r.payment_id for update;
+  if not found then
+    raise exception 'Rent month not found.';
+  end if;
+
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'Enter an amount greater than zero.';
+  end if;
+  if p_received_at is null or (p_received_at at time zone 'Africa/Kampala')::date > public.kampala_today() then
+    raise exception 'The payment date cannot be in the future.';
+  end if;
+  if v_method is null then v_method := r.method; end if;
+  if char_length(v_method) > 40 then
+    raise exception 'The method is too long.';
+  end if;
+  if v_note is not null and char_length(v_note) > 300 then
+    raise exception 'The note is too long (300 characters at most).';
+  end if;
+
+  -- What the month has been paid after the change must stay within its rent
+  v_paid := p.amount_paid - r.amount + p_amount;
+  if v_paid > p.amount then
+    raise exception 'That is more than the rent for this month. The most you can enter is UGX %.',
+      to_char(p.amount - (p.amount_paid - r.amount), 'FM999,999,999,999');
+  end if;
+
+  -- How many days this month is: fixed when it first gave time. A month counted before calendar months: 30 days.
+  -- One that has given nothing yet: 31 days (rent_month_end).
+  v_from := coalesce(t.lease_end, t.lease_start, (r.received_at at time zone 'Africa/Kampala')::date) - coalesce(p.credited_days, 0);
+  -- The months run on from rent_anchor or lease_start; a new month off those dates makes its start the anchor (as 82)
+  v_anchor := coalesce(case when t.lease_end is not null then t.rent_anchor end, t.lease_start, v_from);
+  if p.month_days is null and not p.month_credited and coalesce(p.credited_days, 0) = 0
+     and not public.rent_on_anchor(v_from, v_anchor) then
+    v_anchor := v_from;
+  end if;
+  v_len := coalesce(p.month_days,
+    case when p.month_credited or coalesce(p.credited_days, 0) > 0 then 30
+         else public.rent_month_end(v_from, v_anchor) - v_from end);
+
+  -- Rental time this month gave before, and what it should give now
+  v_old_days := case when p.month_credited then v_len else coalesce(p.credited_days, 0) end;
+  v_full := v_paid >= p.amount;
+  if v_full then
+    v_new_days := v_len; v_mc := true;
+  elsif p.month_credited and p.amount > 0 and p.amount_paid < p.amount and v_paid * 10 >= p.amount * 6 then
+    -- Counted under the old 60% rule and never paid in full: it keeps its whole month.
+    -- (A month that WAS paid in full follows today's rule when its payment is reduced.)
+    v_new_days := v_len; v_mc := true;
+  elsif p.amount > 0 then
+    v_new_days := floor(v_paid::numeric * v_len / p.amount)::int; v_mc := false;
+  else
+    v_new_days := v_old_days; v_mc := p.month_credited;
+  end if;
+
+  v_old_day := (r.received_at at time zone 'Africa/Kampala')::date;
+  v_new_day := (p_received_at at time zone 'Africa/Kampala')::date;
+  v_first := not exists (
+    select 1 from public.payment_receipts
+    where tenant_id = r.tenant_id and id <> r.id and received_at < r.received_at
+  );
+
+  -- A cash payment record that matches this receipt exactly is kept in step (amount and date)
+  if (select count(*) from public.cash_payments
+      where tenant_id = r.tenant_id and status = 'confirmed' and paid_on = v_old_day
+        and coalesce(confirmed_amount, amount) = r.amount) = 1 then
+    update public.cash_payments
+    set amount = p_amount, confirmed_amount = p_amount, paid_on = v_new_day
+    where tenant_id = r.tenant_id and status = 'confirmed' and paid_on = v_old_day
+      and coalesce(confirmed_amount, amount) = r.amount;
+  end if;
+
+  update public.payment_receipts
+  set amount = p_amount, received_at = p_received_at, method = v_method, note = v_note
+  where id = r.id;
+
+  -- Credited days (and the month's length) are set in the same update, so the rental-time trigger has nothing left
+  -- to add
+  update public.payments
+  set amount_paid = v_paid,
+      status = case when v_full then 'paid' else 'pending' end,
+      credited_days = case when v_mc then p.credited_days else v_new_days end,
+      month_credited = v_mc,
+      month_days = case when v_mc or v_new_days > 0 then v_len else p.month_days end,
+      paid_at = case when v_full then (select max(received_at) from public.payment_receipts where payment_id = p.id) else null end,
+      method = (select method from public.payment_receipts where payment_id = p.id order by received_at desc, created_at desc limit 1)
+  where id = p.id;
+
+  -- Rental time follows: the difference in days. A corrected first payment date moves the start, and the paid time
+  -- moves with it by the same days (paid 1 December to 1 January, moved to 2 December → 2 December to 2 January), and
+  -- so does the date the months run on from.
+  if t.property_id is not null and t.lease_end is not null then
+    v_end := t.lease_end + (v_new_days - v_old_days);
+    v_new_start := case when v_first and t.lease_start = v_old_day then v_new_day else t.lease_start end;
+    if v_first and t.lease_start = v_old_day and v_new_day <> v_old_day then
+      v_end := v_end + (v_new_day - v_old_day);
+      v_anchor := v_anchor + (v_new_day - v_old_day);
+    end if;
+    update public.tenants
+    set lease_end = v_end,
+        lease_start = v_new_start,
+        rent_anchor = nullif(v_anchor, v_new_start)
+    where id = t.id;
+    -- never end before it started
+    update public.tenants set lease_end = lease_start where id = t.id and lease_start is not null and lease_end < lease_start;
+  end if;
+
+  return json_build_object(
+    'ok', true,
+    'days_before', v_old_days,
+    'days_after', v_new_days,
+    'amount_paid', v_paid,
+    'paid_in_full', v_full
+  );
+end $$;
+
+revoke execute on function public.edit_receipt(uuid, bigint, timestamptz, text, text) from public, anon;
+grant execute on function public.edit_receipt(uuid, bigint, timestamptz, text, text) to authenticated;
+
+-- ── Utilities: how often → the days one amount pays for (a month 31 days, a year 12 months) ──
+create or replace function public.utility_days(p_frequency text) returns int
+language sql immutable set search_path = '' as $$
+  select case p_frequency when 'daily' then 1 when 'weekly' then 7 when 'quarterly' then 93
+    when 'half_yearly' then 186 when 'yearly' then 372 else 31 end;
+$$;
+
+-- The days the next payment of p_days days pays for (as 79): the oldest days not paid (or waiting) yet, from the first
+-- day; never past one year from today, now 12 months (372 days), so a whole year's amount can always be paid
+create or replace function public.utility_take_days(p_utility uuid, p_tenant uuid, p_days int) returns text[]
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_first date := public.utility_first_day(p_utility, p_tenant);
+  v_at date;
+  v_end date;
+  v_left int := coalesce(p_days, 0);
+  v_out text[] := '{}';
+  r record;
+begin
+  if v_first is null then raise exception 'That utility was not found.'; end if;
+  if v_left < 1 then raise exception 'That amount does not pay for one day. Enter more.'; end if;
+  v_at := v_first;
+  for r in
+    select a, b from (
+      select split_part(c, '/', 1)::date as a, split_part(c, '/', 2)::date as b
+      from public.utility_payments x
+      cross join lateral unnest(coalesce(x.covers, public.utility_month_covers(x.periods))) c
+      where x.utility_id = p_utility and x.tenant_id = p_tenant and x.status in ('pending', 'confirmed')
+    ) s
+    where b >= v_first
+    order by a, b
+  loop
+    exit when v_left = 0;
+    if r.b < v_at then continue; end if;
+    if r.a > v_at then
+      v_end := least(r.a - 1, v_at + (v_left - 1));
+      v_out := v_out || (to_char(v_at, 'YYYY-MM-DD') || '/' || to_char(v_end, 'YYYY-MM-DD'));
+      v_left := v_left - (v_end - v_at + 1);
+    end if;
+    v_at := r.b + 1;
+  end loop;
+  if v_left > 0 then
+    v_end := v_at + (v_left - 1);
+    v_out := v_out || (to_char(v_at, 'YYYY-MM-DD') || '/' || to_char(v_end, 'YYYY-MM-DD'));
+  end if;
+  -- (said like rent: up to the day after the last day paid)
+  if v_end > public.kampala_today() + 372 then
+    raise exception 'That pays up to %, more than a year ahead. Pay a smaller amount.', to_char(v_end + 1, 'FMDD FMMonth YYYY');
+  end if;
+  return v_out;
+end $$;
+revoke execute on function public.utility_take_days(uuid, uuid, int) from public, anon, authenticated;
+
+-- The days paid for, in full, like rent: from the first day to the day after the last day paid.
+-- 1–31 January paid: "1 January 2027 – 1 February 2027" · one day, 13 December: "13 December 2026 – 14 December 2026" ·
+-- apart: "1 October 2026 – 1 November 2026, 1 December 2026 – 1 January 2027"
+create or replace function public.utility_covers_text(p_covers text[]) returns text
+language sql stable set search_path = '' as $$
+  select coalesce(string_agg(
+    to_char(split_part(c, '/', 1)::date, 'FMDD FMMonth YYYY') || ' – ' || to_char(split_part(c, '/', 2)::date + 1, 'FMDD FMMonth YYYY'),
+    ', ' order by c), '')
+  from unnest(coalesce(p_covers, '{}'::text[])) c;
+$$;
+
+-- Utility payments made while a month was 30 days become 31-day months (once). For a utility paid every month,
+-- 3 months, 6 months or year, each payment gets the days its amount pays for now: a month's amount 31 days instead of
+-- 30 (UGX 45,000 of UGX 30,000 a month: 46 days instead of 45); a payment of whole calendar months (made before days
+-- were counted) 31 days a month; if the utility's amount has changed since, 31 days for every 30. A payment that
+-- already has its 31-day count keeps it. The days added go on the end of the payment, and the tenant's later payments
+-- of that utility (waiting or confirmed) move on by as many days, so none overlap and none loses a day. A payment
+-- turned down or cancelled gets its days on its end too (they are not paid days, so nothing moves for them).
+do $$
+declare
+  v_count int;
+begin
+  if exists (select 1 from public.renta_once where name = 'utility_31_days') then
+    return;
+  end if;
+  -- no payment is made while the days move
+  lock table public.utility_payments in exclusive mode;
+
+  with pay as (
+    select x.id, x.utility_id, x.tenant_id, x.status, x.amount, x.periods, u.amount as unit,
+      case u.frequency when 'quarterly' then 90 when 'half_yearly' then 180 when 'yearly' then 360 else 30 end as d30,
+      case when cardinality(x.covers) > 0 then x.covers else public.utility_month_covers(x.periods) end as cv
+    from public.utility_payments x
+    join public.utilities u on u.id = x.utility_id
+    where u.frequency in ('monthly', 'quarterly', 'half_yearly', 'yearly')
+  ), counted as (
+    select p.*, public.utility_covers_days(p.cv) as n,
+      floor(p.amount::numeric * p.d30 / p.unit)::int as a30,
+      floor(p.amount::numeric * (p.d30 / 30 * 31) / p.unit)::int as a31,
+      p.cv = public.utility_month_covers(p.periods) as whole_months,
+      (select count(distinct m) from unnest(p.periods) m)::int as months
+    from pay p
+  ), sized as (
+    select c.id, c.utility_id, c.tenant_id, c.status, c.cv,
+      greatest(0, case
+        when c.n = c.a31 then c.n
+        when c.n = c.a30 then c.a31
+        when c.whole_months then 31 * c.months
+        else floor(c.n * 31 / 30.0)::int
+      end - c.n) as extra
+    from counted c
+    where c.n > 0
+  ), parts as (
+    select s.id, s.utility_id, s.tenant_id, s.status in ('pending', 'confirmed') as counts, s.extra,
+      split_part(r.v, '/', 1)::date as a, split_part(r.v, '/', 2)::date as b,
+      row_number() over (partition by s.id order by split_part(r.v, '/', 1)::date desc) = 1 as is_last
+    from sized s
+    cross join lateral unnest(s.cv) as r(v)
+  ), moved as (
+    -- the days added to the tenant's earlier payments of this utility (only paid or waiting days move others)
+    select pt.id, pt.a, pt.b, pt.is_last, pt.extra,
+      case when pt.counts then coalesce(sum(case when pt.is_last then pt.extra else 0 end) over (
+        partition by pt.utility_id, pt.tenant_id, pt.counts
+        order by pt.a, pt.id rows between unbounded preceding and 1 preceding), 0)::int else 0 end as shift
+    from parts pt
+  ), fresh as (
+    select m.id, array_agg(
+      to_char(m.a + m.shift, 'YYYY-MM-DD') || '/' || to_char(m.b + m.shift + case when m.is_last then m.extra else 0 end, 'YYYY-MM-DD')
+      order by m.a) as covers
+    from moved m
+    group by m.id
+  )
+  update public.utility_payments x
+  set covers = f.covers,
+      days = public.utility_covers_days(f.covers),
+      periods = (
+        select array_agg(s.m order by s.m)
+        from (
+          select distinct to_char(g, 'YYYY-MM') as m
+          from unnest(f.covers) c
+          cross join lateral generate_series(
+            date_trunc('month', split_part(c, '/', 1)::date::timestamp), split_part(c, '/', 2)::date::timestamp, interval '1 month'
+          ) g
+        ) s
+      )
+  from fresh f
+  where x.id = f.id and x.covers is distinct from f.covers;
+  get diagnostics v_count = row_count;
+
+  insert into public.renta_once (name) values ('utility_31_days') on conflict (name) do nothing;
+  if v_count > 0 then
+    insert into public.admin_audit (actor, action, target_type, target_id, summary)
+    values (null, 'utilities.month_31_days', 'utility_payment', null,
+      format('Utility months are 31 days now: %s utility payment%s moved to 31-day months', v_count,
+        case when v_count = 1 then '' else 's' end));
+  end if;
+end $$;
+
+-- ── Subscriptions: a month is 31 days, a year 12 months ──
+create or replace function public.subscription_days(p_months int) returns int
+language sql immutable set search_path = '' as $$
+  select 31 * greatest(coalesce(p_months, 1), 1);
+$$;
+revoke execute on function public.subscription_days(int) from public, anon;
+grant execute on function public.subscription_days(int) to authenticated, service_role;
+
+-- Confirming a subscription (as 61): the landlord is told the day it ends, not how many days it is
+create or replace function public.admin_confirm_subscription_payment(p_id uuid) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  r public.subscription_payments;
+  p record;
+  v_start date;
+  v_end date;
+begin
+  perform public.admin_require();
+  select * into r from public.subscription_payments where id = p_id for update;
+  if not found then raise exception 'Payment not found.'; end if;
+  if r.status <> 'pending' then raise exception 'This payment has already been %.', r.status; end if;
+  select * into p from public.profiles where id = r.landlord_id for update;
+
+  v_start := case when p.subscription_until >= public.kampala_today() then p.subscription_until + 1 else public.kampala_today() end;
+  v_end := v_start + public.subscription_days(r.months) - 1;
+
+  update public.profiles set subscription_until = v_end, subscription_plan = r.plan, subscription_tier = r.tier where id = r.landlord_id;
+  update public.subscription_payments
+  set status = 'confirmed', period_start = v_start, period_end = v_end, reviewed_by = auth.uid(), reviewed_at = now()
+  where id = r.id;
+
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (r.landlord_id, 'subscription', 'Subscription renewed',
+    format('Thank you! Your %s scale %s payment of %s was received. Your Renta UG subscription now runs until %s.',
+      initcap(r.tier), r.plan, public.ugx(r.amount), to_char(v_end + 1, 'FMDD Mon YYYY')),
+    '/landlord/subscription');
+  perform public.admin_log('subscription.confirm', 'landlord', r.landlord_id,
+    format('Confirmed %s %s scale %s subscription from %s, now runs to %s', public.ugx(r.amount), r.tier, r.plan,
+      coalesce(nullif(p.full_name, ''), p.email), to_char(v_end + 1, 'FMDD Mon YYYY')));
+  return json_build_object('until', v_end + 1, 'start', v_start);
+end $$;
+
+create or replace function public.admin_record_subscription_cash(
+  p_landlord uuid, p_tier text, p_plan text, p_paid_on date default null, p_note text default null
+) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  s public.billing_settings;
+  p record;
+  v_paid_on date := coalesce(p_paid_on, public.kampala_today());
+  v_note text := nullif(left(trim(coalesce(p_note, '')), 200), '');
+  v_units int;
+  v_amount bigint;
+  v_months int;
+  v_start date;
+  v_end date;
+  v_id uuid;
+begin
+  perform public.admin_require();
+  select * into p from public.profiles where id = p_landlord and role = 'landlord' for update;
+  if not found then raise exception 'Landlord not found.'; end if;
+  if p.subscription_exempt then raise exception 'This is the permanent free account: there is nothing to pay.'; end if;
+  if p_tier not in ('small', 'big') then raise exception 'Choose Small scale or Big scale.'; end if;
+  if p_plan not in ('monthly', 'yearly') then raise exception 'Choose monthly or yearly.'; end if;
+  if v_paid_on > public.kampala_today() then raise exception 'The payment date cannot be in the future.'; end if;
+  if v_paid_on < public.kampala_today() - 366 then raise exception 'The payment date is more than a year ago.'; end if;
+
+  select * into s from public.billing_settings where id = 1;
+  v_units := public.landlord_unit_count(p_landlord);
+  if p_tier = 'small' and v_units > s.small_max_units then
+    raise exception 'This landlord has % houses and rooms. Small scale covers up to %, so choose Big scale.', v_units, s.small_max_units;
+  end if;
+
+  v_amount := case
+    when p_tier = 'big' and p_plan = 'yearly' then s.big_yearly
+    when p_tier = 'big' then s.big_monthly
+    when p_plan = 'yearly' then s.small_yearly
+    else s.small_monthly end;
+  v_months := case p_plan when 'yearly' then 12 else 1 end;
+
+  v_start := case when p.subscription_until >= public.kampala_today() then p.subscription_until + 1 else public.kampala_today() end;
+  v_end := v_start + public.subscription_days(v_months) - 1;
+
+  insert into public.subscription_payments (
+    landlord_id, tier, plan, months, amount, network, sender_phone, sender_name, reference, paid_on,
+    status, period_start, period_end, reviewed_by, reviewed_at, note
+  ) values (
+    p_landlord, p_tier, p_plan, v_months, v_amount, 'cash', null, 'CASH', null, v_paid_on,
+    'confirmed', v_start, v_end, auth.uid(), now(), v_note
+  ) returning id into v_id;
+
+  update public.profiles set subscription_until = v_end, subscription_plan = p_plan, subscription_tier = p_tier where id = p_landlord;
+
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (p_landlord, 'subscription', 'Subscription paid in cash',
+    format('Thank you! Renta UG received your cash payment of %s for %s scale, %s. Your subscription now runs until %s.',
+      public.ugx(v_amount), initcap(p_tier), p_plan, to_char(v_end + 1, 'FMDD Mon YYYY')),
+    '/landlord/subscription');
+  perform public.admin_log('subscription.cash', 'landlord', p_landlord,
+    format('Recorded %s cash for %s scale %s subscription from %s, now runs to %s%s', public.ugx(v_amount), p_tier, p_plan,
+      coalesce(nullif(p.full_name, ''), p.email), to_char(v_end + 1, 'FMDD Mon YYYY'), coalesce(' (' || v_note || ')', '')));
+
+  return json_build_object('id', v_id, 'amount', v_amount, 'start', v_start, 'until', v_end + 1);
+end $$;
+revoke execute on function public.admin_record_subscription_cash(uuid, text, text, date, text) from public, anon;
+grant execute on function public.admin_record_subscription_cash(uuid, text, text, date, text) to authenticated;
+
+-- ────────────── 86_change_room.sql ──────────────
+
+-- 86 · Change a tenant's room (safe to run again; nothing is deleted)
+--
+--  • move_tenant(tenant, room): the landlord (or the main admin) moves a current tenant to another empty house or room
+--    of the same landlord. It is the same tenancy: the tenant keeps their paid time (paid up to), their rent months,
+--    receipts and payments, their own agreement and the utility days they paid for. Rent months already made keep
+--    their room and their rent; the next ones are the new room's rent. Utilities follow the new room.
+--  • The tenant is told. The landlord gets it in their inbox and on their phone ("Tenant moved to another room"; when
+--    the main admin does it: "Tenant moved by Renta UG", and it is in the admin's activity).
+
+create or replace function public.move_tenant(p_tenant_id uuid, p_property_id uuid) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  v_admin boolean := public.is_superadmin();
+  t public.tenants%rowtype;
+  v_new record;
+  v_from text;
+  v_to text;
+begin
+  if not v_admin and not public.is_landlord() then
+    raise exception 'Only landlords can change a tenant''s room.';
+  end if;
+  select * into t from public.tenants where id = p_tenant_id for update;
+  if not found or (not v_admin and t.landlord_id <> me) then
+    raise exception 'Tenant not found.';
+  end if;
+  if t.property_id is null then
+    raise exception 'This tenancy has ended. Add them back to a house or room instead.';
+  end if;
+  if not v_admin and not public.landlord_subscribed(me) then
+    raise exception 'Your Renta UG subscription has ended. Renew it on the Subscription page to keep managing your properties.';
+  end if;
+  if p_property_id is null then
+    raise exception 'Choose the room to move them to.';
+  end if;
+  if p_property_id = t.property_id then
+    raise exception '% already lives there. Choose another room.', t.full_name;
+  end if;
+
+  -- The new room: the same landlord's, and empty. Locked, so two moves never take the same room.
+  select p.id, p.landlord_id, p.rent, p.name || coalesce(' · ' || r.name, '') as place
+  into v_new
+  from public.properties p
+  left join public.rentals r on r.id = p.rental_id
+  where p.id = p_property_id
+  for update of p;
+  if not found or v_new.landlord_id <> t.landlord_id then
+    raise exception 'That room was not found.';
+  end if;
+  if exists (select 1 from public.tenants where property_id = p_property_id) then
+    raise exception 'Someone already lives in %. Choose an empty room.', v_new.place;
+  end if;
+
+  select p.name || coalesce(' · ' || r.name, '') into v_from
+  from public.properties p
+  left join public.rentals r on r.id = p.rental_id
+  where p.id = t.property_id;
+  v_from := coalesce(v_from, 'their old room');
+  v_to := v_new.place;
+
+  update public.tenants set property_id = p_property_id where id = t.id;
+
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (t.landlord_id, t.id, 'general', 'Your room has changed',
+    format('%s moved you from %s to %s.%s Your paid time and your payments stay as they are.',
+      case when v_admin then 'Renta UG' else 'Your landlord' end, v_from, v_to,
+      case when coalesce(v_new.rent, 0) > 0 then format(' The rent there is %s a month.', public.ugx(v_new.rent)) else '' end));
+
+  if v_admin then
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (t.landlord_id, 'admin', 'Tenant moved by Renta UG',
+      format('Renta UG moved %s from %s to %s. %s is now empty.', t.full_name, v_from, v_to, v_from),
+      '/landlord/tenants/' || t.id::text);
+    perform public.admin_log('tenant.move', 'tenant', t.id, format('Moved %s from %s to %s', t.full_name, v_from, v_to));
+  else
+    -- The landlord's own inbox and phone: what they just did
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (t.landlord_id, 'tenant', 'Tenant moved to another room',
+      format('You moved %s from %s to %s. %s is now empty. Their paid time stays the same%s.', t.full_name, v_from, v_to, v_from,
+        case when t.lease_end is not null then format(': their rent ends on %s', to_char(t.lease_end, 'FMDD Mon YYYY')) else '' end),
+      '/landlord/tenants/' || t.id::text);
+  end if;
+
+  return json_build_object('tenant_id', t.id, 'property_id', p_property_id, 'from', v_from, 'to', v_to, 'rent', v_new.rent);
+end $$;
+revoke execute on function public.move_tenant(uuid, uuid) from public, anon;
+grant execute on function public.move_tenant(uuid, uuid) to authenticated;
+
+-- ────────────── 87_landlord_alerts.sql ──────────────
+
+-- 87 · Landlord alerts: important things reach the landlord's inbox and their phone (safe to run again)
+--
+-- Each one is a row in the landlord's inbox (staff_notifications). Every inbox row is also sent to the notification
+-- bar of their phones (server/push.js) and drops down in the app while it is open (NotificationToast).
+--   • a rent payment confirmed or recorded, by the landlord or by Renta UG ("Payment confirmed", "Payment recorded"),
+--     with the day the tenant's rent now ends; and one the landlord reversed
+--   • a utility payment confirmed or recorded
+--   • a new tenant added by the landlord (or by Renta UG). A tenant who joins with a room code already sends
+--     "Tenant connected" (database/31).
+--   • a tenancy the landlord ended (or a request to leave they approved). Renta UG tells them itself when it ends one.
+--   • a tenant moved to another room: database/86 move_tenant
+-- Only what a signed-in person does is told: changes made in the SQL editor (like this update) send nothing.
+
+-- "Room 3 · Kira Rentals", or the house's name
+create or replace function public.landlord_alert_place(p_property uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select p.name || coalesce(' · ' || r.name, '')
+  from public.properties p
+  left join public.rentals r on r.id = p.rental_id
+  where p.id = p_property;
+$$;
+revoke execute on function public.landlord_alert_place(uuid) from public, anon, authenticated;
+
+-- The tenant's page (every tenant, with a smartphone or without, has the same page)
+create or replace function public.landlord_alert_url(p_tenant uuid) returns text
+language sql immutable set search_path = '' as $$
+  select '/landlord/tenants/' || p_tenant::text;
+$$;
+revoke execute on function public.landlord_alert_url(uuid) from public, anon, authenticated;
+
+-- ── Rent: a payment confirmed or recorded, or reversed by the landlord ──
+-- (confirm_cash_payment and reverse_payment change the tenant's paid time first, so lease_end is the new end here)
+create or replace function public.landlord_alert_cash() returns trigger
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_was text;
+  t public.tenants%rowtype;
+  v_place text;
+  v_charge uuid;
+  v_receipt uuid;
+  v_by text;
+begin
+  if auth.uid() is null then return null; end if;
+  if tg_op = 'UPDATE' then v_was := old.status; end if;
+  if v_was is not distinct from new.status then return null; end if;
+  select * into t from public.tenants where id = new.tenant_id;
+  if not found then return null; end if;
+  v_place := coalesce(public.landlord_alert_place(coalesce(t.property_id, t.last_property_id)), 'their room');
+
+  if new.status = 'confirmed' then
+    -- The rent month it paid: its receipts are saved in the moment it is confirmed
+    select r.id, r.payment_id into v_receipt, v_charge
+    from public.payment_receipts r
+    where r.tenant_id = new.tenant_id and r.created_at = new.reviewed_at
+    order by r.received_at, r.id
+    limit 1;
+    v_by := case when new.reviewed_role = 'superadmin' then 'superadmin' when new.submitted_role = 'landlord' then 'recorded' else 'confirmed' end;
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (new.landlord_id, 'payment',
+      case v_by when 'superadmin' then 'Payment confirmed by Renta UG' when 'recorded' then 'Payment recorded' else 'Payment confirmed' end,
+      format('%s %s from %s (%s), paid by %s on %s.%s',
+        case v_by when 'superadmin' then 'Renta UG confirmed' when 'recorded' then 'You recorded' else 'You confirmed' end,
+        public.ugx(coalesce(new.confirmed_amount, new.amount)), t.full_name, v_place,
+        public.method_word(new.method), to_char(new.paid_on, 'FMDD Mon YYYY'),
+        case when t.property_id is not null and t.lease_end is not null
+          then format(' Their rent now ends on %s.', to_char(t.lease_end, 'FMDD Mon YYYY')) else '' end),
+      case when v_charge is not null then '/landlord/payments/' || v_charge::text || '?receipt=' || v_receipt::text
+           else public.landlord_alert_url(t.id) end);
+  elsif new.status = 'reversed' and v_was = 'confirmed' and new.reversed_role = 'landlord' then
+    -- (Renta UG's reversals are told by reverse_payment itself)
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (new.landlord_id, 'payment', 'Payment reversed',
+      format('You reversed %s from %s (%s), paid on %s. It no longer counts towards their rent.%s',
+        public.ugx(coalesce(new.confirmed_amount, new.amount)), t.full_name, v_place, to_char(new.paid_on, 'FMDD Mon YYYY'),
+        case when t.property_id is null then ''
+             when t.lease_end is null then ' They have no paid rental time now.'
+             else format(' Their rent now ends on %s.', to_char(t.lease_end, 'FMDD Mon YYYY')) end),
+      public.landlord_alert_url(t.id));
+  end if;
+  return null;
+exception when others then
+  -- An alert never stops the payment itself
+  raise warning 'landlord alert (rent): %', sqlerrm;
+  return null;
+end $$;
+revoke execute on function public.landlord_alert_cash() from public, anon, authenticated;
+
+drop trigger if exists landlord_alert_cash on public.cash_payments;
+create trigger landlord_alert_cash
+  after insert or update of status on public.cash_payments
+  for each row execute function public.landlord_alert_cash();
+
+-- ── Utilities: a payment confirmed or recorded ──
+create or replace function public.landlord_alert_utility() returns trigger
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_was text;
+  t public.tenants%rowtype;
+  v_covers text;
+  v_mine boolean := coalesce(new.submitted_role = 'landlord', false);
+begin
+  if auth.uid() is null then return null; end if;
+  if tg_op = 'UPDATE' then v_was := old.status; end if;
+  if new.status <> 'confirmed' or v_was is not distinct from new.status then return null; end if;
+  select * into t from public.tenants where id = new.tenant_id;
+  v_covers := coalesce(public.utility_covers_text(new.covers), '');
+  insert into public.staff_notifications (user_id, type, title, body, url)
+  values (new.landlord_id, 'utility',
+    case when v_mine then 'Utility payment recorded' else 'Utility payment confirmed' end,
+    format('%s %s for %s from %s (%s)%s.',
+      case when v_mine then 'You recorded' else 'You confirmed' end,
+      public.ugx(new.amount), new.utility_name, coalesce(t.full_name, 'a tenant'),
+      coalesce(public.landlord_alert_place(coalesce(t.property_id, t.last_property_id)), 'their room'),
+      case when v_covers <> '' then ': ' || v_covers else '' end),
+    '/landlord/utilities/payment/' || new.id::text);
+  return null;
+exception when others then
+  raise warning 'landlord alert (utility): %', sqlerrm;
+  return null;
+end $$;
+revoke execute on function public.landlord_alert_utility() from public, anon, authenticated;
+
+drop trigger if exists landlord_alert_utility on public.utility_payments;
+create trigger landlord_alert_utility
+  after insert or update of status on public.utility_payments
+  for each row execute function public.landlord_alert_utility();
+
+-- ── Tenants: a new tenant added, a tenancy ended ──
+create or replace function public.landlord_alert_tenant() returns trigger
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  v_mine boolean;
+  v_place text;
+begin
+  if me is null then return null; end if;
+  v_mine := coalesce(me = new.landlord_id, false);
+  if tg_op = 'INSERT' then
+    -- A tenant who joined with a room code sends "Tenant connected" instead
+    if new.property_id is null or not (v_mine or public.is_superadmin()) then return null; end if;
+    v_place := coalesce(public.landlord_alert_place(new.property_id), 'a room');
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (new.landlord_id, 'tenant',
+      case when v_mine then 'New tenant added' else 'Tenant added by Renta UG' end,
+      format('%s %s to %s.%s',
+        case when v_mine then 'You added' else 'Renta UG added' end, new.full_name, v_place,
+        case when new.lease_end is not null then format(' Their rent ends on %s.', to_char(new.lease_end, 'FMDD Mon YYYY'))
+             else ' Their rental time starts on the day they pay their first rent.' end),
+      public.landlord_alert_url(new.id));
+  elsif old.property_id is not null and new.property_id is null and v_mine then
+    v_place := coalesce(public.landlord_alert_place(old.property_id), 'their room');
+    insert into public.staff_notifications (user_id, type, title, body, url)
+    values (new.landlord_id, 'move_out', 'Tenancy ended',
+      format('The tenancy of %s in %s has ended. %s is now empty. Their payments stay in Records.', new.full_name, v_place, v_place),
+      '/landlord/records');
+  end if;
+  return null;
+exception when others then
+  raise warning 'landlord alert (tenant): %', sqlerrm;
+  return null;
+end $$;
+revoke execute on function public.landlord_alert_tenant() from public, anon, authenticated;
+
+drop trigger if exists landlord_alert_tenant on public.tenants;
+create trigger landlord_alert_tenant
+  after insert or update of property_id on public.tenants
+  for each row execute function public.landlord_alert_tenant();
+
+-- ────────────── 88_tenant_email_first_login.sql ──────────────
+
+-- 88 · A tenant added with their email signs in the first time with it (safe to run again)
+--
+-- A landlord adds a tenant with a smartphone by their email or phone number and connects them at once ("Connect them to
+-- the app? Now"): their login is made for them (server/admin.js giveTenantAppAccess). Their first sign-in with that
+-- email needs no password and no code: they go straight to adding their details and choosing a password, then their
+-- dashboard, the same as a tenant who signs in the first time with their phone number (database/25).
+--
+-- login_email_status (database/19) now also answers:
+--   'tenant_first_login' → a tenant whose login was made by their landlord and who has not chosen a password yet
+
+create or replace function public.login_email_status(p_email text) returns text
+language sql stable security definer set search_path = '' as $$
+  select coalesce(
+    (select case
+       when p.role = 'landlord' and not p.active then 'suspended'
+       when p.role = 'landlord' and p.must_change_password then 'first_login'
+       when p.role = 'landlord' then 'landlord'
+       when p.role = 'tenant' and p.must_change_password then 'tenant_first_login'
+       when p.role = 'tenant' then 'tenant'
+       else 'not_found'
+     end
+     from public.profiles p
+     where lower(p.email) = lower(trim(p_email))
+     limit 1),
+    'not_found');
+$$;
+
+revoke execute on function public.login_email_status(text) from public;
+grant execute on function public.login_email_status(text) to anon, authenticated;
+
+-- ────────────── 89_rent_calendar_months.sql ──────────────
+
+-- 89 · A rent month runs to the same date of the next month again, for every tenant (safe to run again)
+--
+--  A month paid from 30 November ends on 30 December; from 1 January, on 1 February; from 31 January, on 28 February
+--  (then back on the 31st: 31 March, 30 April…). This is the rule of database/82. database/85 had made every month
+--  31 days (30 November → 31 December), which is not what the app should do, so:
+--   • the month functions are the calendar ones of 82 again (rent_months_between, rent_on_anchor, rent_month_end), so
+--     every payment from now on (extend_rental_time of 82, edit_receipt of 85, which call them) counts calendar months
+--   • once (renta_once 'rent_calendar_months'), every current tenant's paid time is counted again with calendar months,
+--     from the day their rental time started: each month that has given time, in order, is a calendar month from where
+--     the one before it ended (a month paid in full, or counted whole under the old 60% rule: the whole month; one
+--     part paid: what it paid of its rent × the days of that month, rounded down). Their paid-up-to date
+--     (tenants.lease_end) is where the last one ends. Months that were 31 days (or 30, before calendar months) become
+--     28 to 31 days, so a paid-up-to date can move a few days, back or on, to the right date.
+--  No payment, receipt or amount changes. Former tenants (Records) keep their dates. A tenant whose dates cannot be
+--  counted again (their paid time does not start from their first day) keeps theirs too. Running this file again
+--  changes nothing. The rent trigger (extend_rental_time) watches only status and amount_paid, which stay as they are,
+--  so it adds nothing here. Tenants are still only ever told "a month".
+
+-- ── The calendar month functions (as 82) ──
+-- Whole calendar months from p_from to p_to: p_from plus that many months is not after p_to (0 when p_to is before)
+create or replace function public.rent_months_between(p_from date, p_to date) returns int
+language sql immutable set search_path = '' as $$
+  select case
+    when p_from is null or p_to is null or p_to < p_from then 0
+    else (select case when (p_from + make_interval(months => x.n))::date > p_to then x.n - 1 else x.n end
+          from (select ((extract(year from p_to) - extract(year from p_from)) * 12
+                        + extract(month from p_to) - extract(month from p_from))::int as n) x)
+  end;
+$$;
+
+-- Is p_day one of the dates the months run on from p_anchor (p_anchor plus whole months, kept within the month)?
+create or replace function public.rent_on_anchor(p_day date, p_anchor date) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(p_anchor <= p_day
+    and (p_anchor + make_interval(months => public.rent_months_between(p_anchor, p_day)))::date = p_day, false);
+$$;
+
+-- The day a rent month that starts on p_start ends: the same date of the next month. Months run on from p_anchor (the
+-- day the rental time started, or tenants.rent_anchor), so a month that had to end early (31st → 28 February) is
+-- followed by one that is back on the anchor's date (→ 31 March). A start that is not one of those dates: simply one
+-- month later (extend_rental_time and edit_receipt then make that start the anchor).
+create or replace function public.rent_month_end(p_start date, p_anchor date) returns date
+language sql immutable set search_path = '' as $$
+  select case
+    when public.rent_on_anchor(p_start, p_anchor)
+      then (p_anchor + make_interval(months => public.rent_months_between(p_anchor, p_start) + 1))::date
+    else (p_start + interval '1 month')::date
+  end;
+$$;
+revoke execute on function public.rent_months_between(date, date) from public, anon;
+revoke execute on function public.rent_on_anchor(date, date) from public, anon;
+revoke execute on function public.rent_month_end(date, date) from public, anon;
+grant execute on function public.rent_months_between(date, date) to authenticated, service_role;
+grant execute on function public.rent_on_anchor(date, date) to authenticated, service_role;
+grant execute on function public.rent_month_end(date, date) to authenticated, service_role;
+
+-- ── Every current tenant's paid time, counted again with calendar months (once) ──
+do $$
+declare
+  t record;
+  m record;
+  v_cur date;
+  v_anchor date;
+  v_len int;
+  v_days int;
+  v_new_anchor date;
+  v_months int := 0;
+  v_tenants int := 0;
+  v_kept int := 0;
+begin
+  if exists (select 1 from public.renta_once where name = 'rent_calendar_months') then
+    return;
+  end if;
+  -- no payment is confirmed while the dates change
+  lock table public.payments in exclusive mode;
+  lock table public.tenants in exclusive mode;
+
+  for t in
+    select x.id, x.lease_start, x.lease_end, x.rent_anchor,
+      coalesce((
+        select sum(case when p.month_credited then coalesce(p.month_days, 30) else p.credited_days end)
+        from public.payments p
+        where p.tenant_id = x.id and p.amount > 0 and (p.month_credited or coalesce(p.credited_days, 0) > 0)
+      ), 0)::int as given
+    from public.tenants x
+    where x.property_id is not null and x.lease_end is not null
+  loop
+    continue when t.given = 0; -- no month has given time (a paid-up-to date typed in): nothing to count
+    -- Where their paid time starts: the paid-up-to date less the days every month gave (normally their first day)
+    v_cur := t.lease_end - t.given;
+    if t.lease_start is not null and v_cur < t.lease_start then
+      v_kept := v_kept + 1; -- the months do not add up from their first day: their dates stay as they are
+      continue;
+    end if;
+    v_anchor := v_cur;
+
+    for m in
+      select p.id, p.amount, p.amount_paid, p.month_credited, coalesce(p.credited_days, 0) as credited_days, p.month_days
+      from public.payments p
+      where p.tenant_id = t.id and p.amount > 0 and (p.month_credited or coalesce(p.credited_days, 0) > 0)
+      order by p.period, p.created_at, p.id
+    loop
+      -- A month that starts off the anchor's dates makes its own start the anchor (as extend_rental_time does)
+      if not public.rent_on_anchor(v_cur, v_anchor) then
+        v_anchor := v_cur;
+      end if;
+      v_len := public.rent_month_end(v_cur, v_anchor) - v_cur;
+      v_days := case
+        when m.month_credited then v_len
+        else least(v_len, greatest(0, floor(m.amount_paid::numeric * v_len / m.amount)::int))
+      end;
+      if m.month_days is distinct from v_len or (not m.month_credited and m.credited_days <> v_days) then
+        update public.payments
+        set month_days = v_len,
+            credited_days = case when m.month_credited then credited_days else v_days end
+        where id = m.id;
+        v_months := v_months + 1;
+      end if;
+      v_cur := v_cur + v_days;
+    end loop;
+
+    -- The paid-up-to date, and the date the next months run on from (empty: their first day, as extend_rental_time)
+    v_new_anchor := nullif(v_anchor, t.lease_start);
+    if t.lease_end <> v_cur or t.rent_anchor is distinct from v_new_anchor then
+      update public.tenants set lease_end = v_cur, rent_anchor = v_new_anchor where id = t.id;
+      v_tenants := v_tenants + 1;
+    end if;
+  end loop;
+
+  insert into public.renta_once (name) values ('rent_calendar_months') on conflict (name) do nothing;
+  if v_months > 0 or v_tenants > 0 then
+    insert into public.admin_audit (actor, action, target_type, target_id, summary)
+    values (null, 'rent.calendar_months', 'payment', null,
+      format('Rent months are calendar months again: %s rent month%s and the dates of %s tenant%s counted again%s',
+        v_months, case when v_months = 1 then '' else 's' end, v_tenants, case when v_tenants = 1 then '' else 's' end,
+        case when v_kept > 0 then format(' (%s kept as they were)', v_kept) else '' end));
+  end if;
+end $$;
+
+-- ────────────── 90_february_month_30_days.sql ──────────────
+
+-- 90 · A rent month is never shorter than 30 days: a month through February is 30 days, into March (safe to run again)
+--
+--  A rent month is still a calendar month (database/82 and 89: 30 November → 30 December, 1 January → 1 February), but
+--  one that would be shorter than 30 days (only a month through February is) is 30 days: from 10 February 2027 it runs
+--  to 12 March, from 31 January 2027 to 2 March (in a leap year one day less: 10 February 2028 → 11 March). The months
+--  after it run on from there (12 March → 12 April → 12 May): a month that starts off the dates the months ran on makes
+--  its start the new date, as extend_rental_time (82) and edit_receipt (85) already do.
+--   • rent_month_end (89) is replaced, so every payment from now on (extend_rental_time of 82 and edit_receipt of 85,
+--     which call it) counts a month through February as 30 days
+--   • once (renta_once 'rent_month_30_days'), every current tenant's paid time is counted again, the same way as 89,
+--     with this rule: from the day their rental time started, each month that has given time, in order, runs on from
+--     where the one before it ended (a month paid in full, or counted whole under the old 60% rule: the whole month;
+--     one part paid: what it paid of its rent × the days of that month, rounded down). Their paid-up-to date
+--     (tenants.lease_end) is where the last one ends: 1 or 2 days later for each month through February they paid.
+--  In the app each month is shown starting the day after the one before it ended (ended on 12 March → the next starts
+--  on 13 March); the dates saved here stay the day one month ends and the next runs on from.
+--  No payment, receipt or amount changes. Former tenants (Records) keep their dates. A tenant whose dates cannot be
+--  counted again (their paid time does not start from their first day) keeps theirs too. Running this file again
+--  changes nothing. The rent trigger (extend_rental_time) watches only status and amount_paid, which stay as they are,
+--  so it adds nothing here. Tenants are still only ever told "a month".
+
+-- ── The day a rent month ends: the same date of the next month (as 89), and never less than 30 days ──
+-- Months run on from p_anchor (the day the rental time started, or tenants.rent_anchor), so a month that had to end
+-- early (31 March → 30 April) is followed by one back on the anchor's date (→ 31 May). A start that is not one of those
+-- dates: simply one month later (extend_rental_time and edit_receipt then make that start the anchor). A month shorter
+-- than 30 days (through February) is 30 days.
+create or replace function public.rent_month_end(p_start date, p_anchor date) returns date
+language sql immutable set search_path = '' as $$
+  select greatest(
+    case
+      when public.rent_on_anchor(p_start, p_anchor)
+        then (p_anchor + make_interval(months => public.rent_months_between(p_anchor, p_start) + 1))::date
+      else (p_start + interval '1 month')::date
+    end,
+    p_start + 30);
+$$;
+revoke execute on function public.rent_month_end(date, date) from public, anon;
+grant execute on function public.rent_month_end(date, date) to authenticated, service_role;
+
+-- ── Every current tenant's paid time, counted again with this rule (once) ──
+do $$
+declare
+  t record;
+  m record;
+  v_cur date;
+  v_anchor date;
+  v_len int;
+  v_days int;
+  v_new_anchor date;
+  v_months int := 0;
+  v_tenants int := 0;
+  v_kept int := 0;
+begin
+  if exists (select 1 from public.renta_once where name = 'rent_month_30_days') then
+    return;
+  end if;
+  -- no payment is confirmed while the dates change
+  lock table public.payments in exclusive mode;
+  lock table public.tenants in exclusive mode;
+
+  for t in
+    select x.id, x.lease_start, x.lease_end, x.rent_anchor,
+      coalesce((
+        select sum(case when p.month_credited then coalesce(p.month_days, 30) else p.credited_days end)
+        from public.payments p
+        where p.tenant_id = x.id and p.amount > 0 and (p.month_credited or coalesce(p.credited_days, 0) > 0)
+      ), 0)::int as given
+    from public.tenants x
+    where x.property_id is not null and x.lease_end is not null
+  loop
+    continue when t.given = 0; -- no month has given time (a paid-up-to date typed in): nothing to count
+    -- Where their paid time starts: the paid-up-to date less the days every month gave (normally their first day)
+    v_cur := t.lease_end - t.given;
+    if t.lease_start is not null and v_cur < t.lease_start then
+      v_kept := v_kept + 1; -- the months do not add up from their first day: their dates stay as they are
+      continue;
+    end if;
+    v_anchor := v_cur;
+
+    for m in
+      select p.id, p.amount, p.amount_paid, p.month_credited, coalesce(p.credited_days, 0) as credited_days, p.month_days
+      from public.payments p
+      where p.tenant_id = t.id and p.amount > 0 and (p.month_credited or coalesce(p.credited_days, 0) > 0)
+      order by p.period, p.created_at, p.id
+    loop
+      -- A month that starts off the anchor's dates makes its own start the anchor (as extend_rental_time does)
+      if not public.rent_on_anchor(v_cur, v_anchor) then
+        v_anchor := v_cur;
+      end if;
+      v_len := public.rent_month_end(v_cur, v_anchor) - v_cur;
+      v_days := case
+        when m.month_credited then v_len
+        else least(v_len, greatest(0, floor(m.amount_paid::numeric * v_len / m.amount)::int))
+      end;
+      if m.month_days is distinct from v_len or (not m.month_credited and m.credited_days <> v_days) then
+        update public.payments
+        set month_days = v_len,
+            credited_days = case when m.month_credited then credited_days else v_days end
+        where id = m.id;
+        v_months := v_months + 1;
+      end if;
+      v_cur := v_cur + v_days;
+    end loop;
+
+    -- The paid-up-to date, and the date the next months run on from (empty: their first day, as extend_rental_time)
+    v_new_anchor := nullif(v_anchor, t.lease_start);
+    if t.lease_end <> v_cur or t.rent_anchor is distinct from v_new_anchor then
+      update public.tenants set lease_end = v_cur, rent_anchor = v_new_anchor where id = t.id;
+      v_tenants := v_tenants + 1;
+    end if;
+  end loop;
+
+  insert into public.renta_once (name) values ('rent_month_30_days') on conflict (name) do nothing;
+  if v_months > 0 or v_tenants > 0 then
+    insert into public.admin_audit (actor, action, target_type, target_id, summary)
+    values (null, 'rent.month_30_days', 'payment', null,
+      format('A rent month through February is 30 days: %s rent month%s and the dates of %s tenant%s counted again%s',
+        v_months, case when v_months = 1 then '' else 's' end, v_tenants, case when v_tenants = 1 then '' else 's' end,
+        case when v_kept > 0 then format(' (%s kept as they were)', v_kept) else '' end));
+  end if;
+end $$;
+
+-- ────────────── 91_paid_ahead_start_notice.sql ──────────────
+
+-- 91 · A payment made ahead: the tenant is told when it starts (safe to run again; nothing is deleted or changed)
+--
+--  A tenant's page now shows their CURRENT payment (money that paid two months is one payment: from the day its first
+--  month starts to the day its last month ends) and, below it, each payment made while days were still left (paid
+--  ahead). That one starts the day after the one before it ends, and then it is the current payment.
+--   • rent_payment_times(tenant): the rental time of each of their payments, counted the same way as the app
+--     (src/utils/rentWindows.js rentWindows and paymentSpans). Working back from their paid-up-to day, each receipt gets
+--     the days it bought, one after the other: a month paid in full gives the whole month; part of it gives what it
+--     paid of that month's rent × the days of that month, rounded down.
+--   • send_payment_start_notices(): on the day a payment made ahead starts, its tenant gets a notification (type
+--     'payment', once a day: payment_started:<tenant>:<day>), in the daytime (8:00–20:00 Kampala). pg_cron runs it
+--     every hour. A payment confirmed on the day it starts is not announced again: its confirmation already said so.
+--   • confirm_cash_payment (82) is replaced. It works the same, but the message for a payment made while days are still
+--     left says when it starts and ends ("This payment starts on 11 Jan 2027, when your current one ends, and runs to
+--     12 Mar 2027.") instead of "Your rent now runs to …".
+--  Tenants are still only ever told "a month", never how many days a month is.
+
+-- ── The rental time of each payment of a tenant (all its receipts together: one per rent month it paid) ──
+--  created_at / received_at: the payment (its receipts share them); from_day: the day the time before it ended, where it
+--  runs on from (shown, it starts the day after; the first payment of the rental time starts on its own day); to_day:
+--  the day it ends; days: how many days it bought. Only payments that bought time.
+create or replace function public.rent_payment_times(p_tenant uuid)
+returns table (created_at timestamptz, received_at timestamptz, from_day date, to_day date, days int)
+language sql stable set search_path = '' as $$
+  with tn as (
+    select x.lease_end, coalesce(x.rent_anchor, x.lease_start, x.lease_end) as anchor
+    from public.tenants x
+    where x.id = p_tenant and x.lease_end is not null
+  ),
+  rc as (
+    -- every receipt, and how much of its rent month was paid once it came in (the receipts of one month, oldest first)
+    select pr.id, pr.payment_id, pr.created_at, pr.received_at, p.period,
+      sum(pr.amount) over w as total,
+      p.amount as rent,
+      p.month_credited,
+      coalesce(p.credited_days, 0) as credited,
+      -- how many days that rent month is: fixed once it gave time; counted before calendar months: 30; not given any
+      -- time yet: from where the paid time ends
+      coalesce(nullif(p.month_days, 0),
+        case when p.month_credited or coalesce(p.credited_days, 0) > 0 then 30
+             else public.rent_month_end(tn.lease_end, tn.anchor) - tn.lease_end end) as len
+    from public.payment_receipts pr
+    join public.payments p on p.id = pr.payment_id
+    cross join tn
+    where pr.tenant_id = p_tenant
+    window w as (partition by pr.payment_id order by pr.received_at, pr.created_at, pr.id
+                 rows between unbounded preceding and current row)
+  ),
+  upto as (
+    -- the days of that month paid for by then: paid in full (or counted whole under the old 60% rule) → the whole month
+    select rc.*,
+      case
+        when rc.total >= rc.rent or (rc.month_credited and rc.credited = 0 and rc.total * 10 >= rc.rent * 6) then rc.len
+        when rc.rent > 0 then floor(greatest(rc.total, 0)::numeric * rc.len / rc.rent)::int
+        else 0
+      end as up_to
+    from rc
+  ),
+  bought as (
+    -- what each receipt added to it
+    select u.*,
+      greatest(0, u.up_to - coalesce(max(u.up_to) over (partition by u.payment_id order by u.received_at, u.created_at, u.id
+                                                        rows between unbounded preceding and 1 preceding), 0)) as got
+    from upto u
+  ),
+  placed as (
+    -- one after the other, working back from the paid-up-to day: each ends where the one after it starts
+    select b.created_at, b.received_at, b.got,
+      tn.lease_end - ((sum(b.got) over ())
+        - (sum(b.got) over (order by b.received_at, b.created_at, b.period, b.id rows between unbounded preceding and current row)))::int as ends
+    from bought b
+    cross join tn
+  )
+  select x.created_at, x.received_at, min(x.ends - x.got), max(x.ends), sum(x.got)::int
+  from placed x
+  where x.got > 0
+  group by x.created_at, x.received_at;
+$$;
+revoke execute on function public.rent_payment_times(uuid) from public, anon, authenticated;
+
+-- ── The day a payment made ahead starts: tell the tenant ──
+create or replace function public.send_payment_start_notices() returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_today date := public.kampala_today();
+  v_day text := to_char(public.kampala_today(), 'YYYY-MM-DD');
+  v_hour int := extract(hour from now() at time zone 'Africa/Kampala');
+  t record;
+  s record;
+  v_n int := 0;
+begin
+  if v_hour < 8 or v_hour >= 20 then return 0; end if;
+  for t in
+    select tn.id, tn.landlord_id, tn.lease_start, tn.lease_end, pr.name as house
+    from public.tenants tn
+    left join public.properties pr on pr.id = tn.property_id
+    where tn.property_id is not null
+      and tn.user_id is not null
+      and tn.lease_end >= v_today
+      and not exists (select 1 from public.notifications x where x.dedupe_key = 'payment_started:' || tn.id::text || ':' || v_day)
+  loop
+    for s in
+      select p.from_day, p.to_day, (p.received_at at time zone 'Africa/Kampala')::date as paid_on
+      from public.rent_payment_times(t.id) p
+      -- starts today (the time before it ended yesterday), and is not the first payment of their rental time
+      where p.from_day + 1 = v_today
+        and p.from_day is distinct from t.lease_start
+        -- paid ahead: on or before the day the time before it ended
+        and (p.received_at at time zone 'Africa/Kampala')::date <= p.from_day
+        -- confirmed before today (confirmed today: the confirmation already told them)
+        and (p.created_at at time zone 'Africa/Kampala')::date < v_today
+      order by p.from_day
+      limit 1
+    loop
+      insert into public.notifications (landlord_id, tenant_id, type, title, body, dedupe_key)
+      values (t.landlord_id, t.id, 'payment', 'New payment started',
+        format('Your new rent payment has started today, %s, and runs to %s%s. You paid it on %s.%s',
+          to_char(v_today, 'FMDD Mon YYYY'),
+          to_char(s.to_day, 'FMDD Mon YYYY'),
+          coalesce(' for ' || t.house, ''),
+          to_char(s.paid_on, 'FMDD Mon YYYY'),
+          case when s.to_day < t.lease_end
+            then format(' Your rent is paid up to %s.', to_char(t.lease_end, 'FMDD Mon YYYY')) else '' end),
+        'payment_started:' || t.id::text || ':' || v_day)
+      on conflict (dedupe_key) do nothing;
+      if found then v_n := v_n + 1; end if;
+    end loop;
+  end loop;
+  return v_n;
+end $$;
+revoke execute on function public.send_payment_start_notices() from public, anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobid) from cron.job where jobname = 'renta-payment-start-notices';
+    perform cron.schedule('renta-payment-start-notices', '40 * * * *', 'select public.send_payment_start_notices()');
+  end if;
+exception when others then null;
+end $$;
+
+-- ── Confirm (as in 82): a payment made while days are still left says when it starts and ends ──
+create or replace function public.confirm_cash_payment(p_id uuid, p_amount bigint default null) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := auth.uid();
+  c public.cash_payments;
+  v_reviewer text;
+  v_amount bigint;
+  v_left bigint;
+  v_take bigint;
+  v_completed text[] := '{}';
+  v_ahead int := 0;
+  v_balance_after bigint;
+  v_tenant record;
+  v_rent bigint;
+  v_period text;
+  v_charge uuid;
+  v_label text;
+  v_paid_at timestamptz;
+  v_old_end date;
+  v_new_end date;
+  v_debt int := 0;
+  v_given int := 0;
+  v_added int := 0;
+  v_days int;
+  v_day date;
+  v_ends timestamptz;
+  v_later boolean := false;
+  r record;
+begin
+  select * into c from public.cash_payments where id = p_id for update;
+  if not found then raise exception 'Payment not found.'; end if;
+  if c.status <> 'pending' then raise exception 'This payment has already been %.', c.status; end if;
+  v_reviewer := public.can_review_cash(c);
+
+  v_amount := coalesce(p_amount, c.amount);
+  if v_amount <= 0 then raise exception 'Enter an amount greater than zero.'; end if;
+  -- Saved on the receipt and the rent month: "MTN Mobile Money", "Airtel Money", "Bank transfer" or "Cash"
+  v_label := case
+    when c.method = 'mobile_money' then case c.network when 'mtn' then 'MTN Mobile Money' when 'airtel' then 'Airtel Money' else 'Mobile money' end
+    when c.method = 'bank' then 'Bank transfer'
+    else 'Cash' end;
+  v_paid_at := c.paid_on::timestamptz + interval '12 hours';
+
+  select * into v_tenant from public.tenants where id = c.tenant_id;
+  select rent into v_rent from public.properties where id = v_tenant.property_id;
+  if v_amount > public.tenant_outstanding(c.tenant_id) then
+    if v_tenant.property_id is null or coalesce(v_rent, 0) <= 0 then
+      raise exception 'That is more than the unpaid rent of %, and there is no monthly rent to pay ahead.', public.ugx(public.tenant_outstanding(c.tenant_id));
+    end if;
+    if v_amount - public.tenant_outstanding(c.tenant_id) > v_rent * 24 then
+      raise exception 'That pays more than 2 years ahead.';
+    end if;
+  end if;
+
+  v_old_end := v_tenant.lease_end;
+  v_day := case when v_old_end is null and c.submitted_role = 'tenant' then public.kampala_today() else c.paid_on end;
+  v_ends := public.rent_ends_at(v_tenant.lease_end, v_tenant.rent_clock);
+  if v_old_end is null and v_tenant.property_id is not null then
+    -- The rental time starts: the months run on from this day
+    update public.tenants set lease_start = v_day, rent_anchor = null where id = c.tenant_id;
+  end if;
+
+  v_left := v_amount;
+
+  -- 1. Unpaid rent, oldest first
+  for r in
+    select * from public.payments
+    where tenant_id = c.tenant_id and status = 'pending'
+    order by due_date, period
+    for update
+  loop
+    exit when v_left <= 0;
+    v_take := least(v_left, r.amount - r.amount_paid);
+    v_left := v_left - v_take;
+
+    insert into public.payment_receipts (payment_id, tenant_id, landlord_id, amount, method, reference, note, received_at, recorded_by)
+    values (r.id, c.tenant_id, c.landlord_id, v_take, v_label, c.txn_ref, c.note, v_paid_at, me);
+
+    update public.payments
+    set amount_paid = amount_paid + v_take,
+        status = case when amount_paid + v_take >= amount then 'paid' else 'pending' end,
+        paid_at = case when amount_paid + v_take >= amount then v_paid_at else paid_at end,
+        method = v_label
+    where id = r.id;
+
+    if r.amount_paid + v_take >= r.amount then
+      v_completed := v_completed || to_char(to_date(r.period || '-01', 'YYYY-MM-DD'), 'FMMonth YYYY');
+    end if;
+  end loop;
+
+  -- 2. Whatever is left pays the next months ahead
+  while v_left > 0 loop
+    v_period := public.next_rent_period(c.tenant_id);
+    v_take := least(v_left, v_rent);
+
+    insert into public.payments (landlord_id, tenant_id, property_id, period, amount, amount_paid, due_date, status, paid_at, method)
+    values (
+      c.landlord_id, c.tenant_id, v_tenant.property_id, v_period, v_rent, v_take,
+      to_date(v_period || '-05', 'YYYY-MM-DD'),
+      case when v_take >= v_rent then 'paid' else 'pending' end,
+      case when v_take >= v_rent then v_paid_at end,
+      v_label)
+    returning id into v_charge;
+
+    insert into public.payment_receipts (payment_id, tenant_id, landlord_id, amount, method, reference, note, received_at, recorded_by)
+    values (v_charge, c.tenant_id, c.landlord_id, v_take, v_label, c.txn_ref, c.note, v_paid_at, me);
+
+    if v_take >= v_rent then
+      v_completed := v_completed || to_char(to_date(v_period || '-01', 'YYYY-MM-DD'), 'FMMonth YYYY');
+    end if;
+    v_left := v_left - v_take;
+  end loop;
+
+  v_balance_after := public.tenant_outstanding(c.tenant_id);
+  select lease_end into v_new_end from public.tenants where id = c.tenant_id;
+  -- Debt days: whole 24 hours since the exact end
+  if v_ends is not null then
+    v_debt := greatest(0, floor(extract(epoch from (
+      case when c.paid_on >= public.kampala_today() then now()
+           else (c.paid_on + coalesce(v_tenant.rent_clock, time '24:00')) at time zone 'Africa/Kampala' end - v_ends)) / 86400)::int);
+  end if;
+  -- Every day this payment gave runs on from the old end: the debt days first, then what is left is added
+  if v_old_end is not null and v_new_end is not null then
+    v_given := v_new_end - v_old_end;
+    v_added := greatest(0, v_given - v_debt);
+  elsif v_new_end is not null then
+    v_given := v_new_end - v_day;
+    v_added := v_given;
+  end if;
+  if v_new_end is not null then
+    v_days := v_new_end - greatest(v_day, coalesce(v_old_end, v_day));
+    -- Whole calendar months paid beyond today
+    if v_new_end is distinct from v_old_end then
+      v_ahead := public.rent_months_between(public.kampala_today(), v_new_end);
+    end if;
+  end if;
+  -- Paid while days were still left (on or before the day the current one ends): it starts the day after that one ends
+  v_later := v_old_end is not null and v_new_end > v_old_end and v_debt = 0 and c.paid_on <= v_old_end;
+
+  update public.cash_payments
+  set status = 'confirmed', confirmed_amount = v_amount, reviewed_by = me, reviewed_role = v_reviewer, reviewed_at = now(),
+      debt_days = case when v_new_end is distinct from v_old_end then least(v_debt, v_given) else 0 end,
+      days_added = v_added
+  where id = c.id;
+
+  insert into public.notifications (landlord_id, tenant_id, type, title, body)
+  values (c.landlord_id, c.tenant_id, 'payment', 'Payment confirmation',
+    format('Your %s payment of %s made on %s has been successfully received and confirmed by %s%s.%s%s%s %s',
+      public.method_word(c.method),
+      public.ugx(v_amount),
+      to_char(c.paid_on, 'FMDD Mon YYYY'),
+      case when v_reviewer = 'superadmin' then 'Renta UG' else 'your landlord' end,
+      case when v_amount <> c.amount then format(' (you reported %s)', public.ugx(c.amount)) else '' end,
+      case when v_debt > 0 and v_new_end is distinct from v_old_end then
+        case when v_given >= v_debt then
+          format(' Your %s debt day%s %s been paid for first, so %s.',
+            v_debt, case when v_debt = 1 then '' else 's' end, case when v_debt = 1 then 'has' else 'have' end,
+            case when v_added = 0 then 'no more days were added to your rental time'
+                 else format('the remaining %s day%s %s added to your rental time',
+                   v_added, case when v_added = 1 then '' else 's' end, case when v_added = 1 then 'was' else 'were' end) end)
+        else format(' It paid %s of your %s debt days, so you are still %s day%s behind.',
+          v_given, v_debt, v_debt - v_given, case when v_debt - v_given = 1 then '' else 's' end)
+        end
+      else '' end,
+      case when v_new_end is null or v_new_end is not distinct from v_old_end then ''
+        -- Paid ahead: when it starts (the day after the current one ends) and ends
+        when v_later and v_old_end + 1 > public.kampala_today() then
+          format(' This payment starts on %s, when your current one ends, and runs to %s.%s',
+            to_char(v_old_end + 1, 'FMDD Mon YYYY'), to_char(v_new_end, 'FMDD Mon YYYY'),
+            case when v_tenant.user_id is not null then ' You will get a notification when it starts.' else '' end)
+        when v_later then
+          format(' This payment started on %s and runs to %s.', to_char(v_old_end + 1, 'FMDD Mon YYYY'), to_char(v_new_end, 'FMDD Mon YYYY'))
+        else format(' Your rent now runs to %s.', to_char(v_new_end, 'FMDD Mon YYYY')) end,
+      case when v_ahead > 0 then format(' That includes %s month%s paid ahead.', v_ahead, case when v_ahead = 1 then '' else 's' end) else '' end,
+      case when v_balance_after = 0 then 'You have no outstanding balance. Thank you.'
+           else format('Outstanding balance: %s.', public.ugx(v_balance_after)) end));
+
+  return json_build_object(
+    'applied', v_amount, 'balance_after', v_balance_after, 'completed', array_to_json(v_completed),
+    'months_ahead', v_ahead, 'debt_days', v_debt, 'days_given', v_given, 'days_added', v_added,
+    'paid_to', v_new_end, 'days', v_days);
+end $$;
+revoke execute on function public.confirm_cash_payment(uuid, bigint) from public, anon;
+grant execute on function public.confirm_cash_payment(uuid, bigint) to authenticated;
